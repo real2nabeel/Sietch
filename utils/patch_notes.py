@@ -19,6 +19,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
+from pathlib import Path
 import re
 import sys
 
@@ -27,13 +28,14 @@ from PIL import Image
 
 from utils.constants import ADMIN_PATCH_NOTES_CHANNEL_ID, PATCH_NOTES_CHANNEL_ID, TOKEN
 from utils.leaderboard_image import BOARD_BG, BOARD_GOLD, BOARD_TEXT, SCALE, WIDTH, _Canvas, board_font
-from utils.status_image import LABEL, MAPS
+from utils.status_image import LABEL
 
 ADMIN_SECTION = "for admins"
 ADMIN_BLUE = "#7cc4f5"
 HEIGHT = 210
 MAX_TEXT = 3900  # Discord allows 4000 characters of text in one card
 BANNER = "patch-notes.jpg"
+BACKGROUND = Path(__file__).with_name("patch_notes.jpg")  # Dust2, B site
 
 
 @dataclass
@@ -83,10 +85,8 @@ def render_banner(title, day, admin=False):
     colour = ADMIN_BLUE if admin else BOARD_GOLD
     canvas = _Canvas(HEIGHT)
     size = canvas.image.size
-    with Image.open(MAPS / "dust2.jpg") as picture:
-        picture = picture.convert("RGB")
-        height = round(picture.width * HEIGHT / WIDTH)
-        picture = picture.crop((0, 40, picture.width, 40 + height)).resize(size, Image.Resampling.LANCZOS)
+    with Image.open(BACKGROUND) as picture:
+        picture = picture.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     if admin:
         picture = Image.blend(picture.convert("L").convert("RGB"), Image.new("RGB", size, "#1d3a52"), 0.45)
     shade = Image.new("L", (WIDTH, 1))
