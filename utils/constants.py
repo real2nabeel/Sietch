@@ -126,6 +126,10 @@ WELCOME_MESSAGE = os.getenv(
 )
 AUTO_ROLE_IDS = _id_list_env("AUTO_ROLE_IDS")
 
+# Where release notes are posted (utils/patch_notes.py): one card for players, one for admins.
+PATCH_NOTES_CHANNEL_ID = _int_env("PATCH_NOTES_CHANNEL_ID")
+ADMIN_PATCH_NOTES_CHANNEL_ID = _int_env("ADMIN_PATCH_NOTES_CHANNEL_ID")
+
 # Dashboard and opt-in activity alerts; blank IDs disable each feature.
 DASHBOARD_CHANNEL_ID = _int_env("DASHBOARD_CHANNEL_ID")
 # The season scoreboard's own channel, and the season name in its title.
