@@ -124,6 +124,10 @@ AUTO_ROLE_IDS = _id_list_env("AUTO_ROLE_IDS")
 
 # Dashboard and opt-in activity alerts; blank IDs disable each feature.
 DASHBOARD_CHANNEL_ID = _int_env("DASHBOARD_CHANNEL_ID")
+# The season scoreboard's own channel, and the season name in its title.
+LEADERBOARD_CHANNEL_ID = _int_env("LEADERBOARD_CHANNEL_ID")
+SEASON_NAME = os.getenv("SEASON_NAME", "").strip() or "This season"
+LEADERBOARD_LINK = "https://arabian-servers.com/cmsranks/seasonal/top15.php"
 ACTIVITY_ALERT_CHANNEL_ID = _int_env("ACTIVITY_ALERT_CHANNEL_ID")
 ACTIVITY_ALERT_ROLE_ID = _int_env("ACTIVITY_ALERT_ROLE_ID")
 SERVER_POLL_SECONDS = _int_env("SERVER_POLL_SECONDS", 30)

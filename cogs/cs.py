@@ -4,6 +4,7 @@ from discord import app_commands
 from discord.ext import commands
 from discord.ui import View, button
 
+from utils.avatars import avatar_url
 from utils.embeds import make_embed, BRAND_COLOR
 from utils.constants import DONATE_LINK, SERVER_ADDRESS, SPECTATOR_BOT_NAMES
 from utils.database import (
@@ -31,21 +32,6 @@ def _format_session(seconds):
     hours, rem = divmod(seconds, 3600)
     minutes = rem // 60
     return f"{hours}h{minutes:02d}m" if hours else f"{minutes}m"
-
-
-def _avatar_url(avatar):
-    """Resolve the stored avatar value to a usable image URL.
-
-    The DB stores Steam's 40-char SHA-1 avatar hash (or, rarely, a full URL).
-    """
-    if not avatar:
-        return None
-    if _valid_url(avatar):
-        return avatar
-    avatar = avatar.strip().lower()
-    if len(avatar) == 40 and all(c in "0123456789abcdef" for c in avatar):
-        return f"https://avatars.steamstatic.com/{avatar}_full.jpg"
-    return None
 
 
 class TopView(View):
@@ -133,7 +119,7 @@ class CsLogic(commands.Cog):
             color=discord.Color.green() if online else ARABIAN_COLOR,
             url=p["Profile"] if _valid_url(p["Profile"]) else None,
         )
-        avatar = _avatar_url(p["Avatar"])
+        avatar = avatar_url(p["Avatar"])
         if avatar:
             embed.set_thumbnail(url=avatar)
 
@@ -269,7 +255,7 @@ class CsLogic(commands.Cog):
             description=self._leaderboard_table(players),
             color=ARABIAN_COLOR,
         )
-        embed.set_footer(text=f"Page {page} / {max_page}  ·  {total:,} ranked players  ·  sorted by frag difference (K-D)")
+        embed.set_footer(text=f"Page {page} / {max_page}  ·  {total:,} players")
         return embed, total
 
     @app_commands.command(name="top", description="Displays the LIVE leaderboard")
