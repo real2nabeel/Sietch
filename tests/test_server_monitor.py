@@ -149,15 +149,15 @@ class MonitorTests(IsolatedAsyncioTestCase):
         self.assertEqual(payload["embeds"], [])
         self.assertTrue(payload["flags"] & (1 << 15))
         self.assertEqual([a["filename"] for a in payload["attachments"]], ["server-status.jpg"])
-        title, picture, connect, donate, updated, buttons = payload["components"][0]["components"]
+        title, picture, connect, _, donate, _, updated, buttons = payload["components"][0]["components"]
         self.assertEqual(title["content"], "## 🎮 DD2 Server")
         self.assertEqual(picture["items"][0]["media"]["url"], "attachment://server-status.jpg")
         self.assertEqual(picture["items"][0]["description"], "Online, Dust2, 11 of 32 players")
         self.assertIn("connect cs.arabian-servers.com:27015", connect["content"])
-        self.assertIn("even €1", donate["content"])
+        self.assertIn("Any donation", donate["components"][0]["content"])
+        self.assertEqual(donate["accessory"]["url"], "https://arabian-servers.com/donate")
         self.assertRegex(updated["content"], r"^-# Updated <t:\d+:R>$")
-        self.assertEqual([b["url"] for b in buttons["components"]],
-                         ["https://arabian-servers.com", "https://arabian-servers.com/donate"])
+        self.assertEqual([b["url"] for b in buttons["components"]], ["https://arabian-servers.com"])
 
     async def test_card_is_only_edited_on_changes_or_when_it_gets_old(self):
         message, _ = self.dashboard_channel()
@@ -274,4 +274,4 @@ class MonitorTests(IsolatedAsyncioTestCase):
         container = self.payloads[0]["components"][0]
         self.assertNotIn("Dust2", json.dumps(container))
         self.assertEqual(container["components"][1]["items"][0]["description"], "The server can't be reached right now")
-        self.assertIn("Last online <t:10000:R>", container["components"][4]["content"])
+        self.assertIn("Last online <t:10000:R>", container["components"][6]["content"])

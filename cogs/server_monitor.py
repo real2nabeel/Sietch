@@ -138,10 +138,12 @@ class ServerMonitor(commands.Cog):
             discord.ui.TextDisplay("## 🎮 DD2 Server"),
             discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://server-status.jpg", description=description)),
             discord.ui.TextDisplay(f"**Join from your CS console**\n{log_code_block(f'connect {CONNECT_ADDRESS}')}"),
-            discord.ui.TextDisplay("Any amount helps keep the server online, even €1."),
+            discord.ui.Separator(),
+            discord.ui.Section("**Help keep the server online**\nAny donation is appreciated, even €1.",
+                               accessory=discord.ui.Button(label="Donate", emoji="❤️", url=DONATE_URL)),
+            discord.ui.Separator(),
             discord.ui.TextDisplay(note),
-            discord.ui.ActionRow(discord.ui.Button(label="Visit the website", url=WEBSITE_URL),
-                                 discord.ui.Button(label="Support the server", emoji="❤️", url=DONATE_URL)),
+            discord.ui.ActionRow(discord.ui.Button(label="Visit the website", url=WEBSITE_URL)),
             accent_colour=discord.Colour.from_str(BOARD_GOLD if online else OFFLINE))
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(container)
