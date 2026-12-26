@@ -34,8 +34,12 @@ SERVER_ADDRESS = (
 # clips and the advert bot. /online leaves them out.
 SPECTATOR_BOT_NAMES = {"arabian-servers.com", "commands /skins /sp /stats"}
 
-# Shown on the /ip and /online cards and the server status card.
-DONATE_LINK = "Any amount helps keep it online, even €1.\n[arabian-servers.com/donate](https://arabian-servers.com/donate)"
+WEBSITE_URL = "https://arabian-servers.com"
+CONNECT_ADDRESS = "cs.arabian-servers.com:27015"  # what players type; the bot itself asks SERVER_ADDRESS
+
+DONATE_URL = f"{WEBSITE_URL}/donate"
+# Shown on the /ip and /online cards.
+DONATE_LINK = f"Any amount helps keep it online, even €1.\n[arabian-servers.com/donate]({DONATE_URL})"
 
 # --- MySQL rank databases ------------------------------------------------- #
 # Two schemas live on the same MySQL server, sharing host/credentials:

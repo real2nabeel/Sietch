@@ -16,7 +16,8 @@ from utils.constants import (
     ACTIVITY_HUMAN_THRESHOLD, ACTIVITY_SUSTAIN_SECONDS, ACTIVITY_REARM_BELOW,
     ACTIVITY_REARM_SECONDS, ACTIVITY_COOLDOWN_SECONDS, AUTO_ROLE_IDS, LEADERBOARD_REFRESH_SECONDS,
     STAFF_ACTIVITY_CHANNEL_ID, ADMIN_FLAG, ACTIVITY_REFRESH_SECONDS, ACTIVITY_HISTORY_DAYS,
-    ACTIVITY_UTC_OFFSET, DONATE_LINK, LEADERBOARD_CHANNEL_ID, LEADERBOARD_LINK, SEASON_NAME,
+    ACTIVITY_UTC_OFFSET, CONNECT_ADDRESS, DONATE_URL, LEADERBOARD_CHANNEL_ID, LEADERBOARD_LINK,
+    SEASON_NAME, SPECTATOR_BOT_NAMES, WEBSITE_URL,
 )
 from utils.activity import (
     PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, format_admin_table,
@@ -27,10 +28,12 @@ from utils.embeds import make_embed
 from utils.server_management import log_code_block
 from utils.leaderboard_image import BOARD_GOLD, clean_name, render_places, render_podium
 from utils.server_monitor import ActivityWindow, human_count
+from utils.status_image import OFFLINE, map_title, render_status
 
 logger = logging.getLogger(__name__)
 SERVER_KEY = f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}"
 LEADERBOARD_SIZE = 15
+DASHBOARD_MAX_AGE = 600  # an unchanged status card is still refreshed this often, so its update time stays recent
 PERIOD_SELECT_ID = "activity_graph:period"
 PERIOD_KEYS = {key for key, _ in PERIOD_OPTIONS}
 PLAYER_MONTHS_SECONDS = 600  # how often the all-seasons ranking is counted for players per month
@@ -46,6 +49,8 @@ class ServerMonitor(commands.Cog):
         )
         self.last_success = None
         self.last_dashboard = None
+        self.dashboard_state = None
+        self.dashboard_drawn = None
         self.message_ids = {}
         self.last_leaderboard = None
         self.leaderboard_state = None
@@ -105,23 +110,55 @@ class ServerMonitor(commands.Cog):
             raise ValueError(f"Configured channel {channel_id} must be a text channel in GUILD_ID")
         return channel
 
-    def dashboard_embed(self, info):
-        online = info is not None
-        embed = make_embed(
-            section="Counter-Strike 1.6", title="🎮 DD2 Server",
-            description="🟢 Online" if online else "🔴 Server unreachable · Retrying shortly",
-            **({} if online else {"color": discord.Colour.red()}),
-        )
-        embed.add_field(name="🗺️ Current map", value=log_code_block(info.map_name) if online else "Unavailable")
-        players = f"**{info.player_count} / {info.max_players}**" if online else "Unavailable"
-        embed.add_field(name="👥 Players", value=players)
-        embed.add_field(name="Join from your CS console", value=log_code_block(f"connect {SERVER_KEY}"), inline=False)
-        embed.add_field(name="🌐 Website", value="[arabian-servers.com](https://arabian-servers.com)", inline=False)
-        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
+    async def status(self, info):
+        """What the status card shows: (map, players, slots), with no players while the server can't be reached."""
+        if info is None:
+            return "", None, 0
+        count = info.player_count
+        try:
+            players = await a2s.aplayers(SERVER_ADDRESS, timeout=5)
+            # The recorder and the advert bot are always connected; /online leaves them out too.
+            count -= sum(p.name.strip() in SPECTATOR_BOT_NAMES for p in players)
+        except Exception:
+            if self.dashboard_state and self.dashboard_state[1] is not None:
+                return self.dashboard_state  # keep the last real count instead of jumping by two
+        return info.map_name, max(0, count), info.max_players
+
+    def dashboard_message(self, state, picture, updated):
+        """The status card's view and its picture file."""
+        map_name, players, slots = state
+        online = players is not None
+        description = (f"Online, {map_title(map_name)}, {players} of {slots} players" if online
+                       else "The server can't be reached right now")
+        file = discord.File(BytesIO(picture), filename="server-status.jpg", description=description)
+        note = f"-# Updated <t:{int(updated.timestamp())}:R>"
         if not online and self.last_success is not None:
-            embed.add_field(name="Last successful check", value=f"<t:{int(self.last_success)}:R>", inline=False)
-        embed.set_footer(text=f"Refreshes every {DASHBOARD_REFRESH_SECONDS}s • Last checked")
-        return embed
+            note += f" · Last online <t:{int(self.last_success)}:R>"
+        container = discord.ui.Container(
+            discord.ui.TextDisplay("## 🎮 DD2 Server"),
+            discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://server-status.jpg", description=description)),
+            discord.ui.TextDisplay(f"**Join from your CS console**\n{log_code_block(f'connect {CONNECT_ADDRESS}')}"),
+            discord.ui.TextDisplay("Any amount helps keep the server online, even €1."),
+            discord.ui.TextDisplay(note),
+            discord.ui.ActionRow(discord.ui.Button(label="Visit the website", url=WEBSITE_URL),
+                                 discord.ui.Button(label="Support the server", emoji="❤️", url=DONATE_URL)),
+            accent_colour=discord.Colour.from_str(BOARD_GOLD if online else OFFLINE))
+        view = discord.ui.LayoutView(timeout=None)
+        view.add_item(container)
+        return view, file
+
+    async def update_dashboard(self, row, info, now):
+        state = await self.status(info)
+        fresh = self.dashboard_drawn is not None and now - self.dashboard_drawn < DASHBOARD_MAX_AGE
+        if state == self.dashboard_state and fresh:
+            return
+        picture = await asyncio.to_thread(render_status, *state)
+        view, file = self.dashboard_message(state, picture, discord.utils.utcnow())
+        try:
+            await self.update_message(row, "dashboard_id", DASHBOARD_CHANNEL_ID, view, file)
+        finally:
+            file.close()
+        self.dashboard_state, self.dashboard_drawn = state, now
 
     async def remove_old_panel(self, row):
         if not row["panel_id"]:
@@ -215,7 +252,7 @@ class ServerMonitor(commands.Cog):
         if not saved or saved["message_id"] != message.id:
             await self.bot.db_bot.set_leaderboard_message(GUILD_ID, SERVER_KEY, message.id)
 
-    async def update_message(self, row, field, channel_id, embed, *, view=None):
+    async def update_message(self, row, field, channel_id, view, file):
         channel = self.channel(channel_id)
         message_id = self.message_ids.get(field) or row[field]
         message = None
@@ -227,9 +264,11 @@ class ServerMonitor(commands.Cog):
         if message is not None:
             if message.author.id != self.bot.user.id:
                 raise ValueError("Stored monitor message is not owned by this bot")
-            await message.edit(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+            # The card used to be an embed; Discord wants it cleared before a message can show components.
+            await message.edit(content=None, embed=None, attachments=[file], view=view,
+                               allowed_mentions=discord.AllowedMentions.none())
         else:
-            message = await channel.send(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+            message = await channel.send(view=view, file=file, allowed_mentions=discord.AllowedMentions.none())
             # Remember immediately, even if saving the ID temporarily fails.
             self.message_ids[field] = message.id
         if row[field] != message.id:
@@ -491,8 +530,7 @@ class ServerMonitor(commands.Cog):
                 self.last_dashboard = now
                 if DASHBOARD_CHANNEL_ID:
                     try:
-                        await self.update_message(row, "dashboard_id", DASHBOARD_CHANNEL_ID,
-                                                  self.dashboard_embed(info))
+                        await self.update_dashboard(row, info, now)
                     except Exception:
                         logger.exception("Could not update dashboard")
             if LEADERBOARD_CHANNEL_ID and (self.last_leaderboard is None or

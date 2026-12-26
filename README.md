@@ -175,10 +175,11 @@ All settings are provided through environment variables (see `.env.example`):
 ### Live dashboard and activity alerts
 
 Set `DASHBOARD_CHANNEL_ID` to a text channel for the live server card. The bot
-creates one message, stores its ID in the bot database, and updates it every
-60 seconds. It displays the DD2 server's map, total players/capacity, a console
-connect command, and the community website. Failed queries show an unreachable state with no stale map or
-player count. If the message is deleted, it creates a replacement. The bot pins
+creates one message, stores its ID in the bot database, and checks the server every
+60 seconds. The card has a picture with the map and the players online (without the
+recorder and advert bots), the connect command, and website and donation buttons. It is
+edited when something changes, and at least every 10 minutes. Failed queries show an
+unreachable state with no stale map or player count. If the message is deleted, it creates a replacement. The bot pins
 the card when it has Manage Messages; otherwise staff can pin it manually.
 
 Members opt into the alert role through Discord's Channels & Roles menu. Set
