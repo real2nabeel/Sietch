@@ -11,6 +11,7 @@ from utils.leaderboard_image import BOARD_GOLD, BOARD_LINE, BOARD_MUTED, BOARD_R
 WEEK = 7
 EVENING_HOURS = (20, 21, 22, 23, 0, 1)  # local time
 BUSY_PLAYERS = 10  # busy hours and admin cover count from this many players
+COVER_POLLS = 1000  # busy polls, about one evening, before admin cover says anything
 BUSY_BUCKET = 900  # seconds; busy hours are found in quarters of an hour
 BUSY_DIP = 2  # quarters below BUSY_PLAYERS that don't end the busy hours
 OLDEST_DAY = 3  # days; older numbers from the server's logs mean the nightly job stopped
@@ -105,13 +106,13 @@ def log_weeks(numbers, today):
 
 
 def cover_weeks(rows, now):
-    """[last 7 days, the 7 before]: share of busy polls with an admin on the server."""
+    """[last 7 days, the 7 before]: share of busy polls with an admin on the server, None with too few."""
     weeks = []
     for week in range(2):
         end = now - week * WEEK * DAY
         inside = [r for r in rows if end - WEEK * DAY <= r["hour_ts"] < end]
         polls = sum(int(r["polls"]) for r in inside)
-        weeks.append(sum(int(r["covered"]) for r in inside) / polls if polls else None)
+        weeks.append(sum(int(r["covered"]) for r in inside) / polls if polls >= COVER_POLLS else None)
     return weeks
 
 
