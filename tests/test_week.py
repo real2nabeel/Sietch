@@ -75,8 +75,10 @@ class NumberTests(TestCase):
         self.assertIsNone(log_weeks({}, TODAY)[0]["regulars"])
 
     def test_admin_cover(self):
-        rows = [{"hour_ts": NOW - HOUR, "polls": 100, "covered": 75}, {"hour_ts": NOW - 8 * DAY, "polls": 50, "covered": 0}]
+        rows = [{"hour_ts": NOW - HOUR, "polls": 1200, "covered": 900},
+                {"hour_ts": NOW - 8 * DAY, "polls": 1000, "covered": 0}]
         self.assertEqual(cover_weeks(rows, NOW), [0.75, 0])
+        self.assertEqual(cover_weeks([{**rows[0], "polls": 2, "covered": 2}], NOW), [None, None])  # just started
         self.assertEqual(cover_weeks([], NOW), [None, None])
 
     def test_gametracker_page(self):
