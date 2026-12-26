@@ -9,6 +9,7 @@ The notes come in as text (see README, "Patch notes"):
     - **AWP:** limit raised from 2 to 3 per team
 
     ## For admins
+    ### Weapons
     - Failed AWP pickups: report to the server manager
 
 Run inside the bot's container:  python -m utils.patch_notes check|send < notes.md
@@ -40,32 +41,37 @@ class Notes:
     title: str
     day: date
     sections: list  # [(name, [line, ...]), ...] for players
-    admin: list     # [line, ...]
+    admin: list     # the same for admins, from the "### " sections under "## For admins"
 
 
 def parse_notes(text):
-    title, day, sections = None, None, []
+    title, day, sections, admin = None, None, [], []
+    current = None  # the list the next section goes in
     for number, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
         line = line.strip()
         if not line:
             continue
-        if line.startswith("## "):
+        if line.lower() == f"## {ADMIN_SECTION}":
+            current = admin
+        elif line.startswith("### ") and current is admin:
+            admin.append((line[4:].strip(), []))
+        elif line.startswith("## "):
+            current = sections
             sections.append((line[3:].strip(), []))
         elif line.startswith("# ") and title is None:
             title = line[2:].strip()
-        elif line.lower().startswith("date:") and not sections:
+        elif line.lower().startswith("date:") and current is None:
             day = date.fromisoformat(line[5:].strip())
-        elif line.startswith("- ") and sections:
-            sections[-1][1].append(line[2:].strip())
+        elif line.startswith("- ") and current:
+            current[-1][1].append(line[2:].strip())
         else:
             raise ValueError(f"Line {number} is not a title, date, section or change: {line[:60]}")
     if not title or not day:
         raise ValueError('The notes need a "# title" and a "date: YYYY-MM-DD" line')
-    empty = [name for name, lines in sections if not lines]
-    if empty or not sections:
+    empty = [name for name, lines in sections + admin if not lines]
+    if empty or not sections + admin or (current is admin and not admin):
         raise ValueError(f"No changes under: {', '.join(empty) or title}")
-    admin = [line for name, lines in sections if name.lower() == ADMIN_SECTION for line in lines]
-    return Notes(title, day, [s for s in sections if s[0].lower() != ADMIN_SECTION], admin)
+    return Notes(title, day, sections, admin)
 
 
 def long_date(day):
@@ -105,8 +111,8 @@ def banner_text(notes, admin):
 
 def build_card(notes, admin=False, player_url=None):
     """(view, picture bytes) of one card."""
-    blocks = (["\n".join(f"- {line}" for line in notes.admin)] if admin else
-              [f"**[ {name.upper()} ]**\n" + "\n".join(f"- {line}" for line in lines) for name, lines in notes.sections])
+    blocks = [f"**[ {name.upper()} ]**\n" + "\n".join(f"- {line}" for line in lines)
+              for name, lines in (notes.admin if admin else notes.sections)]
     if sum(map(len, blocks)) > MAX_TEXT:
         raise ValueError(f"{banner_text(notes, admin)}: too long for one Discord message")
     items = [discord.ui.MediaGallery(discord.MediaGalleryItem(
