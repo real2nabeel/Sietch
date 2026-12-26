@@ -107,6 +107,20 @@ class PostTests(IsolatedAsyncioTestCase):
         self.assertEqual(message.jump_url, "https://discord.com/old")
         self.target.send.assert_not_awaited()
 
+    async def test_a_version_marks_the_graph_and_other_notes_do_not(self):
+        client = AsyncMock()
+        client.__aenter__.return_value = client
+        with patch.object(patch_notes, "PATCH_NOTES_CHANNEL_ID", 1), \
+                patch.object(patch_notes, "ADMIN_PATCH_NOTES_CHANNEL_ID", 2), \
+                patch.object(patch_notes.discord, "Client", return_value=client), \
+                patch.object(patch_notes, "post_card", AsyncMock()) as post, \
+                patch.object(patch_notes, "mark_release", AsyncMock(side_effect=OSError)) as mark:
+            await patch_notes.send(patch_notes.parse_notes(TEXT))  # a database that is down stops nothing
+            mark.assert_awaited_once_with("v1.41.0")
+            self.assertEqual(post.await_count, 2)
+            await patch_notes.send(patch_notes.parse_notes(TEXT.replace("# v1.41.0", "# Website update")))
+            mark.assert_awaited_once()
+
     async def test_nothing_is_sent_without_both_channels(self):
         with patch.object(patch_notes, "PATCH_NOTES_CHANNEL_ID", 0), self.assertRaises(ValueError):
             await patch_notes.send(patch_notes.parse_notes(TEXT))

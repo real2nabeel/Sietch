@@ -3,15 +3,15 @@ from datetime import date, datetime, timezone
 from io import BytesIO
 from types import SimpleNamespace
 from unittest import TestCase, IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import discord
 from PIL import Image
 
 from cogs.server_monitor import ServerMonitor, SERVER_KEY, PERIOD_SELECT_ID
 from utils.activity import (
-    DAY, PERIODS, PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, format_admin_table,
-    format_ago, format_hours, local_zone, period_for, render_activity_graph, tick_times,
+    DAY, PERIODS, PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, draw_releases,
+    format_admin_table, format_ago, format_hours, local_zone, period_for, render_activity_graph, tick_times,
 )
 
 
@@ -89,8 +89,31 @@ class SeriesTests(TestCase):
             for points in (busy, [None] * count):
                 data = render_activity_graph(points, 1_700_000_000, period, updated, 3)
                 image = Image.open(BytesIO(data))
-                self.assertEqual(image.size, (1800, 760))
+                self.assertEqual(image.size, (1800, 880))
                 image.verify()
+
+
+class ReleaseMarkTests(TestCase):
+    def names(self, key, releases):
+        period, start = PERIODS[key], 1_700_000_000
+        points = [(5, 8)] * (period.seconds // period.bucket)
+        with patch("utils.activity.draw_releases") as draw:
+            render_activity_graph(points, start, period, datetime(2026, 11, 14, tzinfo=timezone.utc), 3,
+                                  releases=[(start + ts, version) for ts, version in releases])
+        return [version for _, version in draw.call_args.args[1]]
+
+    def test_long_spans_only_show_bigger_releases(self):
+        releases = [(-5, "v1.0.0"), (100, "v1.1.0"), (3600, "v1.1.1"), (7200, "v1.2.0")]
+        self.assertEqual(self.names("24h", releases), ["v1.1.0", "v1.1.1", "v1.2.0"])
+        self.assertEqual(self.names("1m", releases), ["v1.1.0", "v1.2.0"])
+        self.assertEqual(self.names("3y", releases), [])
+
+    def test_close_releases_share_a_name(self):
+        draw = MagicMock()
+        draw.textlength.return_value = 90
+        draw_releases(draw, [(200, "v1.1.0"), (260, "v1.1.1"), (320, "v1.2.0"), (1740, "v1.3.0")], 220, 640, 1750)
+        self.assertEqual([(call.args[0][0], call.args[1]) for call in draw.text.call_args_list],
+                         [(200, "v1.1.0 +2"), (1660, "v1.3.0")])  # the last one stays inside the picture
 
 
 class AdminTableTests(TestCase):
@@ -144,7 +167,8 @@ class RecordingTests(IsolatedAsyncioTestCase):
     async def test_online_admin_credited_from_second_poll(self):
         info = SimpleNamespace(player_count=10, bot_count=2, max_players=32)
         await self.cog.record_players(info, 1000)
-        self.assertEqual(self.db_bot.add_activity_sample.call_args.args, (SERVER_KEY, 1000, 8))
+        # Without the two bots, the recorder and the advert bot.
+        self.assertEqual(self.db_bot.add_activity_sample.call_args.args, (SERVER_KEY, 1000, 6))
         await self.cog.record_admins(info, 1000, 0)
         self.db_bot.credit_admin_time.assert_not_awaited()
         await self.cog.record_admins(info, 1030, 30)
@@ -183,7 +207,7 @@ class RecordingTests(IsolatedAsyncioTestCase):
 class GraphCardTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.db_bot = SimpleNamespace(
-            get_first_activity_ts=AsyncMock(return_value=None),
+            get_first_activity_ts=AsyncMock(return_value=None), get_release_marks=AsyncMock(return_value=[]),
             get_activity_buckets=AsyncMock(return_value={}), get_hourly_buckets=AsyncMock(return_value={}),
             get_monitor_message_id=AsyncMock(return_value=None), set_monitor_message_id=AsyncMock(),
             get_player_months=AsyncMock(return_value={}),

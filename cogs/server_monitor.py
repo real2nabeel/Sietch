@@ -3,9 +3,12 @@ import asyncio
 from datetime import timedelta
 from io import BytesIO
 import logging
+import json
+import os
 import time
 
 import a2s
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -17,11 +20,12 @@ from utils.constants import (
     ACTIVITY_REARM_SECONDS, ACTIVITY_COOLDOWN_SECONDS, AUTO_ROLE_IDS, LEADERBOARD_REFRESH_SECONDS,
     STAFF_ACTIVITY_CHANNEL_ID, ADMIN_FLAG, ACTIVITY_REFRESH_SECONDS, ACTIVITY_HISTORY_DAYS,
     ACTIVITY_UTC_OFFSET, CONNECT_ADDRESS, DONATE_URL, LEADERBOARD_CHANNEL_ID, LEADERBOARD_LINK,
-    SEASON_NAME, SPECTATOR_BOT_NAMES, WEBSITE_URL,
+    SEASON_NAME, SPECTATOR_BOT_NAMES, STAFF_REPORTS_DIR, WEBSITE_URL,
 )
 from utils.activity import (
     PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, format_admin_table,
-    format_player_months, month_key, month_readings, period_for, render_activity_graph, zone_label,
+    format_player_months, month_key, month_readings, period_for, render_activity_graph, render_player_months,
+    zone_label,
 )
 from utils.avatars import AvatarStore
 from utils.embeds import make_embed
@@ -29,6 +33,10 @@ from utils.server_management import log_code_block
 from utils.leaderboard_image import BOARD_GOLD, clean_name, render_places, render_podium
 from utils.server_monitor import ActivityWindow, human_count
 from utils.status_image import OFFLINE, map_title, render_status
+from utils.week import (
+    BUSY_BUCKET, BUSY_PLAYERS, WEEK, busy_weeks, cover_weeks, describe_week, log_weeks, parse_gametracker,
+    player_weeks, render_week, week_tiles,
+)
 
 logger = logging.getLogger(__name__)
 SERVER_KEY = f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}"
@@ -37,6 +45,9 @@ DASHBOARD_MAX_AGE = 600  # an unchanged status card is still refreshed this ofte
 PERIOD_SELECT_ID = "activity_graph:period"
 PERIOD_KEYS = {key for key, _ in PERIOD_OPTIONS}
 PLAYER_MONTHS_SECONDS = 600  # how often the all-seasons ranking is counted for players per month
+HOURLY_SECONDS = 3600  # how often the numbers from the logs and the GameTracker rank are read
+SERVER_DAYS_FILE = os.path.join(STAFF_REPORTS_DIR, "numbers", "server-days.json")
+GAMETRACKER_URL = f"https://www.gametracker.com/server_info/{SERVER_KEY}/"
 
 
 class ServerMonitor(commands.Cog):
@@ -59,6 +70,10 @@ class ServerMonitor(commands.Cog):
         self.last_activity_post = None
         self.last_prune = None
         self.last_player_months = None
+        self.last_server_days = None
+        self.last_gametracker = None
+        self.spectators = len(SPECTATOR_BOT_NAMES)  # the last number seen on the server
+        self.week_card = self.months_card = None  # (picture, description) last drawn
         self.graph_period = "24h"
         self.period_view = None
 
@@ -110,19 +125,19 @@ class ServerMonitor(commands.Cog):
             raise ValueError(f"Configured channel {channel_id} must be a text channel in GUILD_ID")
         return channel
 
+    async def count_spectators(self):
+        """The recorder and the advert bot are always connected but aren't players; /online leaves them out too."""
+        try:
+            players = await a2s.aplayers(SERVER_ADDRESS, timeout=5)
+        except Exception:
+            return  # keep the last number instead of jumping by two
+        self.spectators = sum(p.name.strip() in SPECTATOR_BOT_NAMES for p in players)
+
     async def status(self, info):
         """What the status card shows: (map, players, slots), with no players while the server can't be reached."""
         if info is None:
             return "", None, 0
-        count = info.player_count
-        try:
-            players = await a2s.aplayers(SERVER_ADDRESS, timeout=5)
-            # The recorder and the advert bot are always connected; /online leaves them out too.
-            count -= sum(p.name.strip() in SPECTATOR_BOT_NAMES for p in players)
-        except Exception:
-            if self.dashboard_state and self.dashboard_state[1] is not None:
-                return self.dashboard_state  # keep the last real count instead of jumping by two
-        return info.map_name, max(0, count), info.max_players
+        return info.map_name, max(0, info.player_count - self.spectators), info.max_players
 
     def dashboard_message(self, state, picture, updated):
         """The status card's view and its picture file."""
@@ -309,7 +324,7 @@ class ServerMonitor(commands.Cog):
 
     # ---------------- activity recording ----------------
     async def record_players(self, info, wall):
-        await self.bot.db_bot.add_activity_sample(SERVER_KEY, wall, human_count(info))
+        await self.bot.db_bot.add_activity_sample(SERVER_KEY, wall, human_count(info, self.spectators))
 
     async def record_admins(self, info, wall, now):
         if info is None:
@@ -326,6 +341,8 @@ class ServerMonitor(commands.Cog):
         if credited:
             await self.bot.db_bot.credit_admin_time(
                 SERVER_KEY, day_key(wall, ACTIVITY_UTC_OFFSET), seconds, sorted(credited))
+        if (human_count(info, self.spectators) or 0) >= BUSY_PLAYERS:
+            await self.bot.db_bot.add_admin_cover(SERVER_KEY, wall, bool(online))
         if online:
             await self.bot.db_bot.mark_admins_seen(
                 SERVER_KEY, [(a["steam_id"], a["nick"]) for a in online], wall)
@@ -347,8 +364,61 @@ class ServerMonitor(commands.Cog):
         rows = month_readings(first, last, saved, month_key(wall, ACTIVITY_UTC_OFFSET))
         await self.bot.db_bot.save_player_months(SERVER_KEY, rows)
 
+    async def record_server_days(self, now):
+        """Save the numbers per day that a nightly job on the host took out of the server's logs."""
+        if self.last_server_days is not None and now - self.last_server_days < HOURLY_SECONDS:
+            return
+        self.last_server_days = now
+        if os.path.exists(SERVER_DAYS_FILE):
+            with open(SERVER_DAYS_FILE, encoding="utf-8") as file:
+                await self.bot.db_bot.save_server_days(SERVER_KEY, json.load(file))
+
+    async def record_gametracker(self, wall, now):
+        """The server's GameTracker rank, read and saved once an hour like the players in the graph."""
+        if self.last_gametracker is not None and now - self.last_gametracker < HOURLY_SECONDS:
+            return
+        self.last_gametracker = now
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.get(GAMETRACKER_URL) as response:
+                response.raise_for_status()
+                rank = parse_gametracker(await response.text())
+        if rank is None:
+            raise ValueError("No rank found on the GameTracker page")
+        await self.bot.db_bot.save_gametracker_rank(SERVER_KEY, wall, *rank)
+
+    async def gametracker_rank(self, wall):
+        """The latest rank and the one a week before it, or None without a recent one."""
+        ranks = await self.bot.db_bot.get_gametracker_ranks(SERVER_KEY, wall - (WEEK + 3) * 86400)
+        if not ranks or max(ranks) < wall - 2 * 86400:
+            return None
+        latest = max(ranks)
+        week_ago = latest - WEEK * 86400
+        # The last reading up to a week ago, unless reading failed for a whole day before that.
+        before = max((hour for hour in ranks if week_ago - 86400 <= hour <= week_ago), default=None)
+        return {**ranks[latest], "before": before and ranks[before]["rank"]}
+
+    async def draw_week(self):
+        """Refresh the "This week" picture."""
+        wall, db = time.time(), self.bot.db_bot
+        today, since = day_key(wall, 0), wall - 2 * WEEK * 86400
+        hours = await db.get_hourly_totals(SERVER_KEY, since)
+        numbers = await db.get_server_days(SERVER_KEY, today - timedelta(days=4 * WEEK))
+        cover = await db.get_admin_cover(SERVER_KEY, since)
+        buckets = await db.get_activity_buckets(SERVER_KEY, since - 2 * 86400, BUSY_BUCKET, ACTIVITY_UTC_OFFSET * 3600)
+        buckets = {index: float(row["avg"]) for index, row in buckets.items() if row["samples"]}
+        tiles = week_tiles(player_weeks(hours, wall, ACTIVITY_UTC_OFFSET), log_weeks(numbers, today),
+                           cover_weeks(cover, wall), busy_weeks(buckets, wall, ACTIVITY_UTC_OFFSET),
+                           await self.gametracker_rank(wall))
+        self.week_card = await asyncio.to_thread(render_week, tiles), describe_week(tiles)
+
+    async def draw_months(self):
+        """Refresh the players per month picture."""
+        saved = await self.bot.db_bot.get_player_months(SERVER_KEY)
+        self.months_card = await asyncio.to_thread(render_player_months, saved,
+                                                   month_key(time.time(), ACTIVITY_UTC_OFFSET))
+
     async def player_months_text(self):
-        """The players-per-month table for the graph card, or None before anything is saved."""
+        """The players-per-month table for /server-activity, or None before anything is saved."""
         table = format_player_months(await self.bot.db_bot.get_player_months(SERVER_KEY))
         if table is None:
             return None
@@ -372,11 +442,12 @@ class ServerMonitor(commands.Cog):
         rows = await fetch(SERVER_KEY, end - period.seconds - period.bucket, period.bucket, ACTIVITY_UTC_OFFSET * 3600)
         start, points = build_series(rows, period, end, ACTIVITY_UTC_OFFSET)
         png = await asyncio.to_thread(render_activity_graph, points, start, period, discord.utils.utcnow(),
-                                      ACTIVITY_UTC_OFFSET, first_ts=first)
+                                      ACTIVITY_UTC_OFFSET, first_ts=first,
+                                      releases=await self.bot.db_bot.get_release_marks(start))
         return png, period
 
-    def graph_view(self, key, period=None, months_text=None):
-        """The graph card: the image, a dropdown to change its time span, and players per month."""
+    def graph_view(self, key, period=None):
+        """The activity card: this week, the graph with a dropdown for its time span, and players per month."""
         select = discord.ui.Select(
             custom_id=PERIOD_SELECT_ID, placeholder="Time span",
             options=[discord.SelectOption(label=label, value=value, default=value == key)
@@ -384,19 +455,29 @@ class ServerMonitor(commands.Cog):
         )
         select.callback = self.on_period_selected
         description = f"DD2 players, {period.label.lower()}: average and peak." if period else "DD2 players"
-        items = [
+        items = []
+        if self.week_card:
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-week.png",
+                                                                          description=self.week_card[1])))
+        items += [
             discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-activity.png",
                                                              description=description)),
             discord.ui.ActionRow(select),
         ]
-        if months_text:
-            items += [discord.ui.Separator(), discord.ui.TextDisplay(months_text)]
+        if self.months_card:
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-months.png",
+                                                                          description=self.months_card[1])))
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(discord.ui.Container(*items))
         return view, description
 
-    def graph_file(self, png, description):
-        return discord.File(BytesIO(png), filename="dd2-activity.png", description=description)
+    def graph_files(self, png, description):
+        """The pictures graph_view shows."""
+        files = [discord.File(BytesIO(png), filename="dd2-activity.png", description=description)]
+        for name, card in (("week", self.week_card), ("months", self.months_card)):
+            if card:
+                files.append(discord.File(BytesIO(card[0]), filename=f"dd2-{name}.png", description=card[1]))
+        return files
 
     async def on_period_selected(self, interaction: discord.Interaction):
         key = (interaction.data.get("values") or [None])[0]
@@ -411,12 +492,13 @@ class ServerMonitor(commands.Cog):
             await interaction.followup.send("Couldn't draw that graph. Try again shortly.", ephemeral=True)
             return
         self.graph_period = key  # the 10-minute refresh keeps the chosen span
-        view, description = self.graph_view(key, period, await self.safe_player_months_text())
-        file = self.graph_file(png, description)
+        view, description = self.graph_view(key, period)
+        files = self.graph_files(png, description)
         try:
-            await interaction.edit_original_response(attachments=[file], view=view)
+            await interaction.edit_original_response(attachments=files, view=view)
         finally:
-            file.close()
+            for file in files:
+                file.close()
 
     async def admin_activity_embed(self):
         admins = await self.bot.db_live.get_admins(ADMIN_FLAG)
@@ -450,14 +532,12 @@ class ServerMonitor(commands.Cog):
             raise ValueError(f"Stored {kind} message is not owned by this bot")
         payload["allowed_mentions"] = discord.AllowedMentions.none()
         if message is None:
-            if "file" in payload:
-                payload["files"] = [payload.pop("file")]
             message = await channel.send(**payload)
             self.message_ids[kind] = message.id
             await self.bot.db_bot.set_monitor_message_id(GUILD_ID, SERVER_KEY, kind, message.id)
         else:
-            if "file" in payload:
-                payload["attachments"] = [payload.pop("file")]
+            if "files" in payload:
+                payload["attachments"] = payload.pop("files")
             await message.edit(**payload)
             self.message_ids[kind] = message.id
         return message
@@ -469,13 +549,19 @@ class ServerMonitor(commands.Cog):
         return channel
 
     async def post_activity_graph(self):
+        for draw in (self.draw_week, self.draw_months):
+            try:
+                await draw()
+            except Exception:
+                logger.exception("Could not refresh a picture")  # the graph goes out with the last one
         png, period = await self.activity_png(self.graph_period)
-        view, description = self.graph_view(self.graph_period, period, await self.safe_player_months_text())
-        file = self.graph_file(png, description)
+        view, description = self.graph_view(self.graph_period, period)
+        files = self.graph_files(png, description)
         try:
-            await self.upsert_message("activity_graph", self.staff_channel(), view=view, file=file)
+            await self.upsert_message("activity_graph", self.staff_channel(), view=view, files=files)
         finally:
-            file.close()
+            for file in files:
+                file.close()
 
     async def post_admin_activity(self):
         await self.upsert_message("admin_activity", self.staff_channel(), embed=await self.admin_activity_embed())
@@ -515,17 +601,20 @@ class ServerMonitor(commands.Cog):
                 self.last_success = time.time()
             except Exception:
                 info = None
+            if info is not None:
+                await self.count_spectators()
             now = time.monotonic()
             wall = time.time()
             for step in (self.record_players(info, wall), self.record_admins(info, wall, now),
-                         self.prune_samples(wall, now), self.record_player_months(wall, now)):
+                         self.prune_samples(wall, now), self.record_player_months(wall, now),
+                         self.record_server_days(now), self.record_gametracker(wall, now)):
                 try:
                     await step
                 except Exception:
                     logger.exception("Activity recording failed")
             if ACTIVITY_ALERT_CHANNEL_ID:
                 try:
-                    await self.activity(row, info, human_count(info), now)
+                    await self.activity(row, info, human_count(info, self.spectators), now)
                 except Exception:
                     logger.exception("Activity alert update failed")
             if self.last_dashboard is None or now - self.last_dashboard >= DASHBOARD_REFRESH_SECONDS:

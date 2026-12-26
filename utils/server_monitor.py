@@ -2,8 +2,11 @@
 from dataclasses import dataclass
 
 
-def human_count(info):
-    """Unknown/invalid bot counts must never be treated as zero bots."""
+def human_count(info, spectators=0):
+    """Players only, without the ``spectators`` that are always connected (the recorder and the advert bot).
+
+    Unknown/invalid bot counts must never be treated as zero bots.
+    """
     total = getattr(info, "player_count", None)
     bots = getattr(info, "bot_count", None)
     capacity = getattr(info, "max_players", None)
@@ -11,7 +14,7 @@ def human_count(info):
         return None
     if not 0 <= bots <= total <= capacity:
         return None
-    return total - bots
+    return max(0, total - bots - spectators)
 
 
 @dataclass
