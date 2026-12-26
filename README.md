@@ -245,6 +245,27 @@ channels must belong to that guild. Deploy changes with:
 docker compose up -d --build --force-recreate bot
 ```
 
+### Patch notes
+
+`utils/patch_notes.py` posts release notes as cards: one for players in
+`PATCH_NOTES_CHANNEL_ID`, and one with the "For admins" section in
+`ADMIN_PATCH_NOTES_CHANNEL_ID`, which must be private. The notes are text:
+
+```
+# v1.41.0
+date: 2026-12-27
+
+## Weapons
+- **AWP:** limit raised from 2 to 3 per team
+
+## For admins
+- Failed AWP pickups: report to the server manager
+```
+
+`docker exec -i <container> python -m utils.patch_notes send < notes.md` posts
+them, and `check` only builds them. Notes that are already in a channel are skipped,
+so sending twice is safe. Nobody is pinged.
+
 ### Server activity graph and admin activity
 
 Both live in one private staff channel, `STAFF_ACTIVITY_CHANNEL_ID`; the bot
