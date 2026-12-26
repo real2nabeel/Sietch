@@ -23,6 +23,7 @@ date: 2026-12-27
 - Fixed a thing
 
 ## For admins
+### Weapons
 - Failed pickups: report it
 """
 
@@ -32,11 +33,12 @@ class NotesTests(TestCase):
         notes = patch_notes.parse_notes(TEXT)
         self.assertEqual((notes.title, notes.day), ("v1.41.0", date(2026, 12, 27)))
         self.assertEqual([name for name, _ in notes.sections], ["Weapons", "Fixes"])
-        self.assertEqual(notes.admin, ["Failed pickups: report it"])
+        self.assertEqual(notes.admin, [("Weapons", ["Failed pickups: report it"])])
 
     def test_mistakes_are_refused(self):
         for text in ("", "# v1\n## Fixes\n- a", "# v1\ndate: 2026-12-27", "# v1\ndate: 27 December\n## Fixes\n- a",
-                     "# v1\ndate: 2026-12-27\n## Fixes", "# v1\ndate: 2026-12-27\n## Fixes\nno dash"):
+                     "# v1\ndate: 2026-12-27\n## Fixes", "# v1\ndate: 2026-12-27\n## Fixes\nno dash", "# v1\ndate: 2026-12-27\n## Fixes\n### Sub\n- a",
+                     "# v1\ndate: 2026-12-27\n## For admins\n- no section", "# v1\ndate: 2026-12-27\n## Fixes\n- a\n## For admins"):
             with self.assertRaises(ValueError, msg=text):
                 patch_notes.parse_notes(text)
 
@@ -93,7 +95,7 @@ class PostTests(IsolatedAsyncioTestCase):
         self.channel(True, False)
         await patch_notes.post_card(self.client, 5, notes, admin=True, player_url="https://discord.com/p")
         parts = self.payloads[0]["components"][0]["components"]
-        self.assertEqual(parts[1]["content"], "- Failed pickups: report it")
+        self.assertEqual(parts[1]["content"], "**[ WEAPONS ]**\n- Failed pickups: report it")
         self.assertEqual(parts[2]["components"][0]["url"], "https://discord.com/p")
 
     async def test_the_same_notes_are_posted_once(self):

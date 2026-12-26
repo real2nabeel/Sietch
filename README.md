@@ -259,6 +259,7 @@ date: 2026-12-27
 - **AWP:** limit raised from 2 to 3 per team
 
 ## For admins
+### Weapons
 - Failed AWP pickups: report to the server manager
 ```
 
