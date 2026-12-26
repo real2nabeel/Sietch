@@ -116,22 +116,81 @@ class MonitorTests(IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
                 self.assertTrue(cog.poll.get_task().cancelled())
 
-    async def test_existing_dashboard_is_edited_not_reposted(self):
-        message = SimpleNamespace(id=77, author=self.bot.user, pinned=True, edit=AsyncMock())
-        channel = SimpleNamespace(fetch_message=AsyncMock(return_value=message), send=AsyncMock())
+    INFO = SimpleNamespace(map_name="de_dust2", player_count=13, bot_count=0, max_players=32)
+    ROW = {"dashboard_id": 77}
+
+    def online(self, *names):
+        return patch("cogs.server_monitor.a2s.aplayers", AsyncMock(
+            return_value=[SimpleNamespace(name=n) for n in names]))
+
+    def dashboard_channel(self, **changes):
+        self.payloads = []
+
+        async def upload(**kwargs):
+            # Exercise the library's actual multipart serializer.
+            with handle_message_parameters(**kwargs) as params:
+                self.payloads.append(json.loads(params.multipart[0]["value"]))
+            return message
+
+        message = SimpleNamespace(id=77, author=self.bot.user, pinned=True, edit=AsyncMock(side_effect=upload))
+        channel = SimpleNamespace(**{"fetch_message": AsyncMock(return_value=message),
+                                     "send": AsyncMock(side_effect=upload), **changes})
         self.cog.channel = Mock(return_value=channel)
-        await self.cog.update_message({"dashboard_id": 77}, "dashboard_id", 99, self.cog.dashboard_embed(None))
+        return message, channel
+
+    async def test_old_embed_card_is_edited_into_the_new_one(self):
+        message, channel = self.dashboard_channel()
+        with self.online("arabian-servers.com", "commands /skins /sp /stats", "Falcon"):
+            await self.cog.update_dashboard(self.ROW, self.INFO, 0)
         message.edit.assert_awaited_once()
         channel.send.assert_not_awaited()
+        payload = self.payloads[0]
+        self.assertIsNone(payload["content"])
+        self.assertEqual(payload["embeds"], [])
+        self.assertTrue(payload["flags"] & (1 << 15))
+        self.assertEqual([a["filename"] for a in payload["attachments"]], ["server-status.jpg"])
+        title, picture, connect, _, donate, _, updated, buttons = payload["components"][0]["components"]
+        self.assertEqual(title["content"], "## 🎮 DD2 Server")
+        self.assertEqual(picture["items"][0]["media"]["url"], "attachment://server-status.jpg")
+        self.assertEqual(picture["items"][0]["description"], "Online, Dust2, 11 of 32 players")
+        self.assertIn("connect cs.arabian-servers.com:27015", connect["content"])
+        self.assertIn("Any donation", donate["components"][0]["content"])
+        self.assertEqual(donate["accessory"]["url"], "https://arabian-servers.com/donate")
+        self.assertRegex(updated["content"], r"^-# Updated <t:\d+:R>$")
+        self.assertEqual([b["url"] for b in buttons["components"]], ["https://arabian-servers.com"])
+
+    async def test_card_is_only_edited_on_changes_or_when_it_gets_old(self):
+        message, _ = self.dashboard_channel()
+        with self.online():
+            for now, edits in ((0, 1), (60, 1), (540, 1), (600, 2)):
+                await self.cog.update_dashboard(self.ROW, self.INFO, now)
+                self.assertEqual(message.edit.await_count, edits)
+            await self.cog.update_dashboard(self.ROW, SimpleNamespace(**{**vars(self.INFO), "player_count": 14}), 660)
+            self.assertEqual(message.edit.await_count, 3)
+
+    async def test_failed_edit_is_tried_again(self):
+        message, _ = self.dashboard_channel()
+        message.edit.side_effect = RuntimeError("Discord is down")
+        with self.online():
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    await self.cog.update_dashboard(self.ROW, self.INFO, 0)
+        self.assertEqual(message.edit.await_count, 2)
+
+    async def test_unknown_player_list_keeps_the_last_count(self):
+        with patch("cogs.server_monitor.a2s.aplayers", AsyncMock(side_effect=TimeoutError)):
+            self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 13, 32))
+            self.cog.dashboard_state = ("de_dust2", 11, 32)
+            self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 11, 32))
+        self.assertEqual(await self.cog.status(None), ("", None, 0))
 
     async def test_missing_dashboard_is_recreated_and_saved(self):
-        message = SimpleNamespace(id=78, author=self.bot.user, pinned=True)
         response = SimpleNamespace(status=404, reason="Not found")
-        channel = SimpleNamespace(fetch_message=AsyncMock(side_effect=discord.NotFound(response, "missing")),
-                                  send=AsyncMock(return_value=message))
-        self.cog.channel = Mock(return_value=channel)
-        await self.cog.update_message({"dashboard_id": 77}, "dashboard_id", 99, self.cog.dashboard_embed(None))
-        self.assertEqual(self.db.set_monitor_message.call_args.args[1:], (SERVER_KEY, "dashboard_id", 78))
+        _, channel = self.dashboard_channel(
+            fetch_message=AsyncMock(side_effect=discord.NotFound(response, "missing")))
+        await self.cog.update_dashboard({"dashboard_id": 70}, None, 0)
+        channel.send.assert_awaited_once()
+        self.assertEqual(self.db.set_monitor_message.call_args.args[1:], (SERVER_KEY, "dashboard_id", 77))
 
     async def test_old_panel_deleted_and_cleared(self):
         message = SimpleNamespace(author=self.bot.user, delete=AsyncMock())
@@ -207,13 +266,12 @@ class MonitorTests(IsolatedAsyncioTestCase):
         old.delete.assert_awaited_once()
         self.assertEqual(self.db.set_leaderboard_message.call_args.args[-1], 77)
 
-    def test_status_card_links_to_the_donate_page(self):
-        embed = self.cog.dashboard_embed(None)
-        self.assertIn("https://arabian-servers.com/donate", [f.value for f in embed.fields if "Support" in f.name][0])
-
-    def test_offline_card_does_not_show_stale_map_or_count(self):
+    async def test_offline_card_does_not_show_stale_map_or_count(self):
+        self.dashboard_channel()
         self.cog.last_success = 10000
-        embed = self.cog.dashboard_embed(None)
-        self.assertEqual(embed.fields[0].value, "Unavailable")
-        self.assertEqual(embed.fields[1].value, "Unavailable")
-        self.assertIn("unreachable", embed.description)
+        self.cog.dashboard_state = ("de_dust2", 11, 32)
+        await self.cog.update_dashboard(self.ROW, None, 0)
+        container = self.payloads[0]["components"][0]
+        self.assertNotIn("Dust2", json.dumps(container))
+        self.assertEqual(container["components"][1]["items"][0]["description"], "The server can't be reached right now")
+        self.assertIn("Last online <t:10000:R>", container["components"][6]["content"])
