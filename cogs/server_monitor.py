@@ -16,19 +16,21 @@ from utils.constants import (
     ACTIVITY_HUMAN_THRESHOLD, ACTIVITY_SUSTAIN_SECONDS, ACTIVITY_REARM_BELOW,
     ACTIVITY_REARM_SECONDS, ACTIVITY_COOLDOWN_SECONDS, AUTO_ROLE_IDS, LEADERBOARD_REFRESH_SECONDS,
     STAFF_ACTIVITY_CHANNEL_ID, ADMIN_FLAG, ACTIVITY_REFRESH_SECONDS, ACTIVITY_HISTORY_DAYS,
-    ACTIVITY_UTC_OFFSET, DONATE_LINK,
+    ACTIVITY_UTC_OFFSET, DONATE_LINK, LEADERBOARD_CHANNEL_ID, LEADERBOARD_LINK, SEASON_NAME,
 )
 from utils.activity import (
     PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, format_admin_table,
     format_player_months, month_key, month_readings, period_for, render_activity_graph, zone_label,
 )
+from utils.avatars import AvatarStore
 from utils.embeds import make_embed
 from utils.server_management import log_code_block
-from utils.leaderboard_image import render_leaderboard
+from utils.leaderboard_image import BOARD_GOLD, clean_name, render_places, render_podium
 from utils.server_monitor import ActivityWindow, human_count
 
 logger = logging.getLogger(__name__)
 SERVER_KEY = f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}"
+LEADERBOARD_SIZE = 15
 PERIOD_SELECT_ID = "activity_graph:period"
 PERIOD_KEYS = {key for key, _ in PERIOD_OPTIONS}
 PLAYER_MONTHS_SECONDS = 600  # how often the all-seasons ranking is counted for players per month
@@ -46,9 +48,8 @@ class ServerMonitor(commands.Cog):
         self.last_dashboard = None
         self.message_ids = {}
         self.last_leaderboard = None
-        self.leaderboard_rows = None
-        self.leaderboard_png = None
-        self.leaderboard_updated = None
+        self.leaderboard_state = None
+        self.avatars = AvatarStore()
         self.admin_tracker = AdminTracker(max_gap=SERVER_POLL_SECONDS * 2 + 10)
         self.last_activity_post = None
         self.last_prune = None
@@ -58,7 +59,8 @@ class ServerMonitor(commands.Cog):
 
     async def cog_load(self):
         if not GUILD_ID:
-            if DASHBOARD_CHANNEL_ID or ACTIVITY_ALERT_CHANNEL_ID or STAFF_ACTIVITY_CHANNEL_ID:
+            if any((DASHBOARD_CHANNEL_ID, LEADERBOARD_CHANNEL_ID, ACTIVITY_ALERT_CHANNEL_ID,
+                    STAFF_ACTIVITY_CHANNEL_ID)):
                 raise ValueError("GUILD_ID is required for the server dashboard/alerts")
             return
         if SERVER_POLL_SECONDS < 10 or DASHBOARD_REFRESH_SECONDS < SERVER_POLL_SECONDS:
@@ -87,7 +89,7 @@ class ServerMonitor(commands.Cog):
         # Keep the graph's period dropdown working on messages posted before a restart.
         self.period_view = self.graph_view(self.graph_period)[0]
         self.bot.add_view(self.period_view)
-        if DASHBOARD_CHANNEL_ID:
+        if LEADERBOARD_CHANNEL_ID:
             await self.bot.db_bot.ensure_leaderboard_schema()
         self.poll.change_interval(seconds=SERVER_POLL_SECONDS)
         self.poll.start()
@@ -142,8 +144,39 @@ class ServerMonitor(commands.Cog):
             logger.info("Old alert panel is missing or in a previously configured channel")
         await self.bot.db_bot.set_monitor_message(GUILD_ID, SERVER_KEY, "panel_id", None)
 
+    def leaderboard_message(self, players, pictures, updated):
+        """The scoreboard's view and its files, for `pictures` = [(file name, PNG bytes), ...]."""
+        container = discord.ui.Container(
+            discord.ui.TextDisplay(f"## 🏆 {SEASON_NAME} · Top {LEADERBOARD_SIZE}"), accent_colour=discord.Colour.from_str(BOARD_GOLD))
+        files = []
+        for (filename, png), rows in zip(pictures, (players[:3], players[3:])):
+            description = ", ".join(f"{p['position']}. {clean_name(p['name'])[:40]}" for p in rows)
+            container.add_item(discord.ui.MediaGallery(
+                discord.MediaGalleryItem(f"attachment://{filename}", description=description)))
+            files.append(discord.File(BytesIO(png), filename=filename, description=description))
+        if not players:
+            container.add_item(discord.ui.TextDisplay("No ranked players yet this season."))
+        container.add_item(discord.ui.TextDisplay(f"-# Updated <t:{int(updated.timestamp())}:R>"))
+        container.add_item(discord.ui.ActionRow(discord.ui.Button(label="Full leaderboard", url=LEADERBOARD_LINK)))
+        view = discord.ui.LayoutView(timeout=None)
+        view.add_item(container)
+        return view, files
+
+    async def remove_moved_leaderboard(self, message_id):
+        """Delete the saved scoreboard from the dashboard channel, where it used to be posted."""
+        if not DASHBOARD_CHANNEL_ID or DASHBOARD_CHANNEL_ID == LEADERBOARD_CHANNEL_ID:
+            return
+        try:
+            message = await self.channel(DASHBOARD_CHANNEL_ID).fetch_message(message_id)
+            if message.author.id == self.bot.user.id:
+                await message.delete()
+        except discord.NotFound:
+            pass
+        except (discord.HTTPException, ValueError):
+            logger.exception("Could not delete the old scoreboard message")
+
     async def update_leaderboard(self):
-        channel = self.channel(DASHBOARD_CHANNEL_ID)
+        channel = self.channel(LEADERBOARD_CHANNEL_ID)
         saved = await self.bot.db_bot.get_leaderboard_message(GUILD_ID, SERVER_KEY)
         message_id = self.message_ids.get("leaderboard_id") or (saved["message_id"] if saved else None)
         message = None
@@ -152,39 +185,33 @@ class ServerMonitor(commands.Cog):
                 message = await channel.fetch_message(message_id)
             except discord.NotFound:
                 pass
-        players, _ = await self.bot.db_live.get_top_players(page=1, per_page=50)
-        changed = players != self.leaderboard_rows or self.leaderboard_png is None
-        if changed:
-            updated = discord.utils.utcnow()
-            png = await asyncio.to_thread(render_leaderboard, players, updated)
-        else:
-            updated, png = self.leaderboard_updated, self.leaderboard_png
         if message is not None and message.author.id != self.bot.user.id:
             raise ValueError("Stored leaderboard is not owned by this bot")
-        if changed or message is None:
-            # The artwork already contains the title and update time.
-            view = discord.ui.LayoutView(timeout=None)
-            view.add_item(discord.ui.Container(discord.ui.MediaGallery(
-                discord.MediaGalleryItem(
-                    "attachment://dd2-top-50.png",
-                    description="DD2 season top 50: ranks, kills, deaths, headshots and player names.",
-                ),
-            )))
-            file = discord.File(BytesIO(png), filename="dd2-top-50.png",
-                                description="DD2 season top 50: ranks, kills, deaths, headshots and player names.")
+        players = await self.bot.db_live.get_season_board(LEADERBOARD_SIZE)
+        avatars = await self.avatars.get(p["avatar"] for p in players)
+        # A Steam picture that failed to load is tried again, so it counts as a change once it is there.
+        state = (players, set(avatars))
+        if state != self.leaderboard_state or message is None:
+            pictures = []
+            if players:
+                pictures.append(("season-top-3.png", await asyncio.to_thread(render_podium, players[:3], avatars)))
+            if players[3:]:
+                pictures.append(("season-places.png", await asyncio.to_thread(render_places, players[3:], avatars)))
+            view, files = self.leaderboard_message(players, pictures, discord.utils.utcnow())
             try:
                 if message is None:
-                    message = await channel.send(view=view, file=file,
+                    message = await channel.send(view=view, files=files,
                                                  allowed_mentions=discord.AllowedMentions.none())
                     self.message_ids["leaderboard_id"] = message.id
+                    if message_id:
+                        await self.remove_moved_leaderboard(message_id)
                 else:
-                    # Clear legacy text/embeds while converting the existing message to V2.
-                    await message.edit(content=None, embed=None, attachments=[file], view=view,
+                    await message.edit(attachments=files, view=view,
                                        allowed_mentions=discord.AllowedMentions.none())
             finally:
-                file.close()
-            self.leaderboard_rows, self.leaderboard_png = players, png
-            self.leaderboard_updated = updated
+                for file in files:
+                    file.close()
+            self.leaderboard_state = state
         if not saved or saved["message_id"] != message.id:
             await self.bot.db_bot.set_leaderboard_message(GUILD_ID, SERVER_KEY, message.id)
 
@@ -468,7 +495,7 @@ class ServerMonitor(commands.Cog):
                                                   self.dashboard_embed(info))
                     except Exception:
                         logger.exception("Could not update dashboard")
-            if DASHBOARD_CHANNEL_ID and (self.last_leaderboard is None or
+            if LEADERBOARD_CHANNEL_ID and (self.last_leaderboard is None or
                     now - self.last_leaderboard >= LEADERBOARD_REFRESH_SECONDS):
                 self.last_leaderboard = now
                 try:

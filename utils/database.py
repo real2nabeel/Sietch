@@ -122,21 +122,33 @@ RANK_KEYS = [
     ("`Nick`", lambda p: p["Nick"], "<"),
 ]
 
-# ORDER BY clause matching RANK_KEYS (">" -> DESC, "<" -> ASC).
-LEADERBOARD_ORDER = ", ".join(
-    f"{expr} {'DESC' if op == '>' else 'ASC'}" for expr, _, op in RANK_KEYS
-)
+# The current season is ordered by skill rating, as on the website: players with
+# a rank by their place, then everyone else by counted rounds.
+SEASON_RANK_KEYS = [
+    ("COALESCE(-`Tier Place`, -1000000)",
+     lambda p: -1000000 if p["Tier Place"] is None else -p["Tier Place"], ">"),
+    ("COALESCE(`Ranked Rounds`, 0)", lambda p: p["Ranked Rounds"] or 0, ">"),
+    ("`Nick`", lambda p: p["Nick"], "<"),
+]
 
 
-def _placement_where(player):
+def order_by(keys):
+    """ORDER BY clause matching ``keys`` (">" -> DESC, "<" -> ASC)."""
+    return ", ".join(f"{expr} {'DESC' if op == '>' else 'ASC'}" for expr, _, op in keys)
+
+
+LEADERBOARD_ORDER = order_by(RANK_KEYS)
+
+
+def _placement_where(player, keys=RANK_KEYS):
     """Build a WHERE clause (and params) matching every player ranked strictly
-    above ``player`` under RANK_KEYS, so COUNT(*) + 1 yields their position."""
-    values = [getter(player) for _, getter, _ in RANK_KEYS]
+    above ``player`` under ``keys``, so COUNT(*) + 1 yields their position."""
+    values = [getter(player) for _, getter, _ in keys]
     terms, params = [], []
-    for i, (expr, _, op) in enumerate(RANK_KEYS):
+    for i, (expr, _, op) in enumerate(keys):
         conditions = []
         for j in range(i):  # tie on every more-significant key
-            conditions.append(f"{RANK_KEYS[j][0]} = %s")
+            conditions.append(f"{keys[j][0]} = %s")
             params.append(values[j])
         conditions.append(f"{expr} {op} %s")  # and beat this one
         params.append(values[i])
@@ -176,10 +188,12 @@ def hs_percentage(headshots, kills):
 class Database:
     """Thin async wrapper around an aiomysql connection pool."""
 
-    def __init__(self, config=None):
+    def __init__(self, config=None, rank_keys=RANK_KEYS):
         # Each instance targets one schema (live or historical). Defaults to
         # the live config so existing single-DB callers keep working.
+        # rank_keys orders its leaderboard and placements.
         self.config = config or DB_CONFIG_LIVE
+        self.rank_keys = rank_keys
         self.pool = None
 
     async def ensure_database_exists(self):
@@ -726,7 +740,7 @@ class Database:
         if not p:
             return None, -1
 
-        where, params = _placement_where(p)
+        where, params = _placement_where(p, self.rank_keys)
         placement = await self.fetch_one(
             f"SELECT COUNT(*) + 1 AS pos FROM rank_system WHERE {where}",
             params,
@@ -788,7 +802,7 @@ class Database:
 
         rows = await self.fetch_all(
             "SELECT `Nick`, `Kills`, `Deaths`, `Headshots` "
-            f"FROM rank_system ORDER BY {LEADERBOARD_ORDER} LIMIT %s OFFSET %s",
+            f"FROM rank_system ORDER BY {order_by(self.rank_keys)} LIMIT %s OFFSET %s",
             (per_page, offset),
         )
 
@@ -803,6 +817,23 @@ class Database:
             })
 
         return players, total
+
+    async def get_season_board(self, limit=15):
+        """The season's best ranked players.
+
+        Rows carry what utils.tiers.row_tier needs. Live schema only.
+        """
+        rows = await self.fetch_all(
+            "SELECT `Nick` AS name, `Avatar` AS avatar, `Kills` AS kills, `Deaths` AS deaths, "
+            "`Rank Score` AS score, `Tier Place` AS place, `Tier Players` AS ranked, "
+            "`Ranked Rounds` AS rounds, `Tier Min Rounds` AS min_rounds "
+            "FROM rank_system WHERE `Tier Place` IS NOT NULL "
+            f"ORDER BY {order_by(SEASON_RANK_KEYS)} LIMIT %s",
+            (limit,),
+        )
+        return [{**row, "position": i, "name": row["name"] or "Unknown",
+                 "kills": int(row["kills"] or 0), "deaths": int(row["deaths"] or 0)}
+                for i, row in enumerate(rows, 1)]
 
     # ------------------------------------------------------------------ #
     # Weapon breakdown (/weaponstats)

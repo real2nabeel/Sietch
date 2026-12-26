@@ -47,7 +47,7 @@ Every ranking command comes in two flavours: the plain command reads the
 | Command | Description |
 | --- | --- |
 | `/rankstats <player>` · `/rankstats-history <player>` | Detailed stats card: rank, K/D, headshots, accuracy, C4, top weapons, playtime |
-| `/top [page]` · `/top-history [page]` | Paginated XP leaderboard with interactive navigation |
+| `/top [page]` · `/top-history [page]` | Paginated leaderboard with interactive navigation |
 | `/online` | Players currently in the match live from the game server (name, current-match frags, time connected) |
 | `/weaponstats <player>` · `/weaponstats-history <player>` | Per-weapon kill and headshot breakdown |
 | `/compare <p1> <p2>` · `/compare-history <p1> <p2>` | Side-by-side head-to-head comparison |
@@ -188,22 +188,22 @@ saved old subscription panel from the currently configured alert/dashboard
 channels and clears the panel ID. If that panel lives in a previous channel,
 staff must remove it manually. Keep the role out of `AUTO_ROLE_IDS`.
 
-A second message in `DASHBOARD_CHANNEL_ID` shows the season's top 50 as one
-Components V2 media card, with the title and timestamp only in the image: two columns
-of 25, with the top three highlighted. There are no buttons
-or pages. Members can open the image to enlarge it. Rankings come from the live
-ranking database, following the existing ranking order. Every
-`LEADERBOARD_REFRESH_SECONDS` (default 300), the bot checks the data and replaces
-the attachment on that same message only when the displayed standings change.
-It recovers the message ID after restarts and replaces a deleted message.
-The timestamp records when the displayed standings were last rendered.
+Set `LEADERBOARD_CHANNEL_ID` to a text channel for the season scoreboard, and
+`SEASON_NAME` to the name in its title. It is one Components V2 message with the
+season's best 15 ranked players: cards for the top three with their Steam
+pictures, a table with MMR, rank, kills and K/D for the rest, and a link to the
+full leaderboard. The order is the website's (skill rating). Every
+`LEADERBOARD_REFRESH_SECONDS` (default 300), the bot checks the data and edits
+that same message only when something on it changed. It recovers the message ID
+after restarts and replaces a deleted message. A scoreboard still in
+`DASHBOARD_CHANNEL_ID` is deleted once the new one is posted.
 
 The bot creates a small `server_leaderboard` table automatically in `DB_NAME_BOT`
 to save that message ID; it does not store ranking snapshots. Rendering runs in
 a worker thread. Query/render/upload failures preserve the previous board and
-are retried at the next interval. Docker installs Pillow, Arabic text shaping
-dependencies, and DejaVu fonts; local Windows runs use Arial. The dashboard
-channel additionally needs **Attach Files**. Existing `/top` pagination is unchanged.
+are retried at the next interval. The pictures use Rajdhani (`utils/fonts`, SIL
+Open Font License); names in other scripts use DejaVu, which Docker installs, or
+Arial on Windows. The scoreboard channel additionally needs **Attach Files**.
 
 The default alert conditions are:
 

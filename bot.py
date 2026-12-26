@@ -6,7 +6,7 @@ from discord.ext import commands
 from utils.constants import (
     TOKEN, GUILD_ID, DB_CONFIG_LIVE, DB_CONFIG_HISTORY, DB_CONFIG_BOT, DB_CONFIG_PLAYERS,
 )
-from utils.database import Database
+from utils.database import SEASON_RANK_KEYS, Database
 
 
 class ArabianBot(commands.Bot):
@@ -20,7 +20,7 @@ class ArabianBot(commands.Bot):
         super().__init__(command_prefix="!", intents=intents)
         # Two schemas on the same MySQL server: the live (current) ranking and
         # the historical ranking. Each command has a live and a -history variant.
-        self.db_live = Database(DB_CONFIG_LIVE)
+        self.db_live = Database(DB_CONFIG_LIVE, SEASON_RANK_KEYS)
         self.db_history = Database(DB_CONFIG_HISTORY)
         # Bot-owned schema for the Discord activity leveling system (XP, level
         # roles) — kept separate from the game ranking data.

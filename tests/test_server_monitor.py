@@ -105,6 +105,7 @@ class MonitorTests(IsolatedAsyncioTestCase):
                                          ensure_player_months_schema=AsyncMock())
             with patch("cogs.server_monitor.GUILD_ID", 100), \
                  patch("cogs.server_monitor.DASHBOARD_CHANNEL_ID", 99), \
+                 patch("cogs.server_monitor.LEADERBOARD_CHANNEL_ID", 98), \
                  patch("cogs.server_monitor.ACTIVITY_ALERT_CHANNEL_ID", 0):
                 cog = ServerMonitor(bot)
                 await bot.add_cog(cog)
@@ -140,60 +141,71 @@ class MonitorTests(IsolatedAsyncioTestCase):
         message.delete.assert_awaited_once()
         self.assertEqual(self.db.set_monitor_message.call_args.args[-2:], ("panel_id", None))
 
-    async def test_leaderboard_replaces_attachment_then_skips_unchanged_data(self):
-        self.db.get_leaderboard_message = AsyncMock(return_value={"message_id": 77})
-        self.db.set_leaderboard_message = AsyncMock()
-        players = [{"Rank": 1, "Name": "Falcon", "Kills": 100, "Deaths": 10, "Headshots": 40}]
-        self.bot.db_live = SimpleNamespace(get_top_players=AsyncMock(return_value=(players, 1)))
-        message = SimpleNamespace(id=77, author=self.bot.user, edit=AsyncMock())
-        channel = SimpleNamespace(fetch_message=AsyncMock(return_value=message), send=AsyncMock())
-        self.cog.channel = Mock(return_value=channel)
-        with patch("cogs.server_monitor.render_leaderboard", return_value=b"png") as render:
-            await self.cog.update_leaderboard()
-            await self.cog.update_leaderboard()
-            render.assert_called_once()
-        message.edit.assert_awaited_once()
-        self.assertEqual(len(message.edit.call_args.kwargs["attachments"]), 1)
-        self.assertIsNone(message.edit.call_args.kwargs["embed"])
-        self.assertIsNone(message.edit.call_args.kwargs["content"])
-        view = message.edit.call_args.kwargs["view"]
-        self.assertTrue(view.has_components_v2())
-        components = view.to_components()
-        self.assertEqual(components[0]["type"], 17)
-        self.assertEqual(components[0]["components"][0]["items"][0]["media"]["url"],
-                         "attachment://dd2-top-50.png")
-        channel.send.assert_not_awaited()
-
-    async def test_leaderboard_creation_and_changed_stats_use_v2_uploads(self):
+    def board(self, *boards):
         self.db.get_leaderboard_message = AsyncMock(return_value=None)
         self.db.set_leaderboard_message = AsyncMock()
-        players = [{"Rank": 1, "Name": "Falcon", "Kills": 100, "Deaths": 10, "Headshots": 40}]
-        self.bot.db_live = SimpleNamespace(get_top_players=AsyncMock(
-            side_effect=[(players, 1), ([dict(players[0], Kills=101)], 1)]))
+        self.bot.db_live = SimpleNamespace(get_season_board=AsyncMock(side_effect=boards))
+        self.cog.avatars = SimpleNamespace(get=AsyncMock(return_value={}))
+
+    def players(self, count, kills=100):
+        return [{"position": i, "name": f"Falcon {i}", "avatar": None, "kills": kills, "deaths": 10, "score": 1600,
+                 "place": i, "ranked": 241, "rounds": 60, "min_rounds": 50} for i in range(1, count + 1)]
+
+    async def test_scoreboard_is_posted_once_then_edited_only_on_changes(self):
+        first = self.players(15)
+        self.board(first, first, self.players(15, kills=101))
         payloads = []
 
         async def upload(**kwargs):
-            # Exercise the upgraded library's actual multipart serializer.
+            # Exercise the library's actual multipart serializer.
             with handle_message_parameters(**kwargs) as params:
                 payloads.append(json.loads(params.multipart[0]["value"]))
             return message
 
         message = SimpleNamespace(id=77, author=self.bot.user, edit=AsyncMock(side_effect=upload))
-        channel = SimpleNamespace(fetch_message=AsyncMock(return_value=message),
-                                  send=AsyncMock(side_effect=upload))
+        channel = SimpleNamespace(fetch_message=AsyncMock(return_value=message), send=AsyncMock(side_effect=upload))
         self.cog.channel = Mock(return_value=channel)
-        with patch("cogs.server_monitor.render_leaderboard", return_value=b"png"):
-            await self.cog.update_leaderboard()
-            await self.cog.update_leaderboard()
+        with patch("cogs.server_monitor.SEASON_NAME", "Season 1"):
+            for _ in range(3):
+                await self.cog.update_leaderboard()
         channel.send.assert_awaited_once()
         message.edit.assert_awaited_once()
-        self.assertEqual(payloads[1]["embeds"], [])
+        self.assertEqual(self.db.set_leaderboard_message.call_args.args[-1], 77)
         for payload in payloads:
             self.assertTrue(payload["flags"] & (1 << 15))
-            self.assertIsNone(payload.get("content"))
-            self.assertEqual(len(payload["attachments"]), 1)
-            self.assertEqual(payload["attachments"][0]["filename"], "dd2-top-50.png")
-            self.assertEqual(payload["components"][0]["components"][0]["type"], 12)
+            self.assertEqual([a["filename"] for a in payload["attachments"]], ["season-top-3.png", "season-places.png"])
+            title, top, places, updated, buttons = payload["components"][0]["components"]
+            self.assertEqual(title["content"], "## 🏆 Season 1 · Top 15")
+            self.assertEqual(top["items"][0]["media"]["url"], "attachment://season-top-3.png")
+            self.assertEqual(places["items"][0]["media"]["url"], "attachment://season-places.png")
+            self.assertRegex(updated["content"], r"^-# Updated <t:\d+:R>$")
+            self.assertEqual(buttons["components"][0]["label"], "Full leaderboard")
+
+    async def test_scoreboard_with_few_or_no_ranked_players(self):
+        self.board(self.players(2), [])
+        message = SimpleNamespace(id=77, author=self.bot.user, edit=AsyncMock())
+        channel = SimpleNamespace(fetch_message=AsyncMock(return_value=message), send=AsyncMock(return_value=message))
+        self.cog.channel = Mock(return_value=channel)
+        await self.cog.update_leaderboard()
+        self.assertEqual(len(channel.send.call_args.kwargs["files"]), 1)
+        await self.cog.update_leaderboard()
+        self.assertEqual(message.edit.call_args.kwargs["attachments"], [])
+
+    async def test_scoreboard_moves_out_of_the_dashboard_channel(self):
+        self.board(self.players(3))
+        self.db.get_leaderboard_message.return_value = {"message_id": 70}
+        old = SimpleNamespace(id=70, author=self.bot.user, delete=AsyncMock())
+        new = SimpleNamespace(id=77, author=self.bot.user)
+        missing = discord.NotFound(SimpleNamespace(status=404, reason="Not found"), "missing")
+        channels = {99: SimpleNamespace(fetch_message=AsyncMock(return_value=old)),
+                    98: SimpleNamespace(fetch_message=AsyncMock(side_effect=missing), send=AsyncMock(return_value=new))}
+        self.cog.channel = channels.get
+        with patch("cogs.server_monitor.DASHBOARD_CHANNEL_ID", 99), \
+             patch("cogs.server_monitor.LEADERBOARD_CHANNEL_ID", 98):
+            await self.cog.update_leaderboard()
+        channels[98].send.assert_awaited_once()
+        old.delete.assert_awaited_once()
+        self.assertEqual(self.db.set_leaderboard_message.call_args.args[-1], 77)
 
     def test_status_card_links_to_the_donate_page(self):
         embed = self.cog.dashboard_embed(None)
