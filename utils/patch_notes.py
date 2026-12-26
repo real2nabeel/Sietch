@@ -22,14 +22,17 @@ from io import BytesIO
 from pathlib import Path
 import re
 import sys
+import time
 
 import discord
 from PIL import Image
 
-from utils.constants import ADMIN_PATCH_NOTES_CHANNEL_ID, PATCH_NOTES_CHANNEL_ID, TOKEN
+from utils.constants import ADMIN_PATCH_NOTES_CHANNEL_ID, DB_CONFIG_BOT, PATCH_NOTES_CHANNEL_ID, TOKEN
+from utils.database import Database
 from utils.leaderboard_image import BOARD_BG, BOARD_GOLD, BOARD_TEXT, SCALE, WIDTH, _Canvas, board_font
 from utils.status_image import LABEL
 
+VERSION = re.compile(r"v\d+\.\d+\.\d+$")
 ADMIN_SECTION = "for admins"
 ADMIN_BLUE = "#7cc4f5"
 HEIGHT = 210
@@ -169,6 +172,23 @@ async def send(notes):
         player = await post_card(client, PATCH_NOTES_CHANNEL_ID, notes) if notes.sections else None
         if notes.admin:
             await post_card(client, ADMIN_PATCH_NOTES_CHANNEL_ID, notes, True, player and player.jump_url)
+    if VERSION.match(notes.title):
+        try:
+            await mark_release(notes.title)
+        except Exception as error:  # the cards are out, and the graph can do without a mark
+            print("no mark on the activity graph:", type(error).__name__)
+
+
+async def mark_release(version):
+    """Remember when a game server version came out, for the server activity graph."""
+    db = Database(DB_CONFIG_BOT)
+    await db.connect()
+    try:
+        await db.ensure_release_marks()
+        await db.add_release_mark(version, time.time())
+    finally:
+        db.pool.close()
+        await db.pool.wait_closed()
 
 
 def main():

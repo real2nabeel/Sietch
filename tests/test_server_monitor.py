@@ -141,6 +141,7 @@ class MonitorTests(IsolatedAsyncioTestCase):
     async def test_old_embed_card_is_edited_into_the_new_one(self):
         message, channel = self.dashboard_channel()
         with self.online("arabian-servers.com", "commands /skins /sp /stats", "Falcon"):
+            await self.cog.count_spectators()
             await self.cog.update_dashboard(self.ROW, self.INFO, 0)
         message.edit.assert_awaited_once()
         channel.send.assert_not_awaited()
@@ -178,10 +179,15 @@ class MonitorTests(IsolatedAsyncioTestCase):
         self.assertEqual(message.edit.await_count, 2)
 
     async def test_unknown_player_list_keeps_the_last_count(self):
-        with patch("cogs.server_monitor.a2s.aplayers", AsyncMock(side_effect=TimeoutError)):
-            self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 13, 32))
-            self.cog.dashboard_state = ("de_dust2", 11, 32)
-            self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 11, 32))
+        failing = patch("cogs.server_monitor.a2s.aplayers", AsyncMock(side_effect=TimeoutError))
+        with failing:
+            await self.cog.count_spectators()
+        self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 11, 32))  # both are expected after a restart
+        with self.online("arabian-servers.com", "Falcon"):
+            await self.cog.count_spectators()
+        with failing:
+            await self.cog.count_spectators()
+        self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 12, 32))
         self.assertEqual(await self.cog.status(None), ("", None, 0))
 
     async def test_missing_dashboard_is_recreated_and_saved(self):

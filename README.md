@@ -272,8 +272,22 @@ so sending twice is safe. Nobody is pinged.
 Both live in one private staff channel, `STAFF_ACTIVITY_CHANNEL_ID`; the bot
 refuses a channel that @everyone can view. Nothing is posted publicly.
 
-Every poll records the number of human players, with an empty value when the
-server does not answer. Raw samples (`server_activity`) feed the 24-hour view
+Above the graph, a "This week" picture compares the last 7 days with the 7
+before (`utils/week.py`): average and evening players from the hourly totals, the
+busy hours from the raw samples, the share of busy polls with an admin on
+(`admin_cover`) and the server's GameTracker rank, read every hour and kept
+(`gametracker_ranks`). Everything else, such as new players, regulars and one-sided
+maps, comes from `numbers/server-days.json` in `STAFF_REPORTS_DIR`: totals per day
+that a nightly job on the host takes out of the server's logs. They are read every
+hour and kept (`server_days`); without that file those boxes say "Soon".
+
+Under the graph, a picture shows new and returning players per month
+(`player_months`). Thin lines on the graph mark releases (`release_marks`). `utils.patch_notes send` adds
+one for every version it posts. Spans over ten days only show versions ending in `.0`,
+and spans over six months none.
+
+Every poll records the number of human players, without the recorder and the
+advert bot, and with an empty value when the server does not answer. Raw samples (`server_activity`) feed the 24-hour view
 and are deleted after `ACTIVITY_HISTORY_DAYS` (default 30). Each sample is also
 added to hourly totals (`server_activity_hourly`), which are kept forever and
 feed every longer view.

@@ -10,13 +10,6 @@ from bidi.algorithm import get_display
 from utils.database import kd_ratio
 from utils.tiers import row_tier, tier_name
 
-# Shared with the server activity graph (utils/activity.py).
-BACKGROUND = "#14171f"
-SURFACE = "#1d2230"
-TEXT = "#f2f4f8"
-MUTED = "#aab4c7"
-GOLD = "#f3b955"
-
 # The scoreboard uses the website's rank page colours and font.
 FONTS = Path(__file__).parent / "fonts"
 SCALE = 2  # drawn at twice the layout size, so it stays sharp when opened

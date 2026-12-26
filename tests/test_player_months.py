@@ -1,11 +1,16 @@
 """Different players per month, counted from the all-seasons ranking."""
 from datetime import datetime, timezone
+from io import BytesIO
 from types import SimpleNamespace
 from unittest import TestCase, IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from PIL import Image
+
 from cogs.server_monitor import ServerMonitor, SERVER_KEY
-from utils.activity import format_player_months, month_key, month_readings, shift_month, valid_month
+from utils.activity import (
+    format_player_months, month_key, month_readings, render_player_months, shift_month, valid_month,
+)
 from utils.database import Database
 
 
@@ -72,6 +77,16 @@ class TableTests(TestCase):
         self.assertEqual(len(table.splitlines()), 7)
         self.assertTrue(table.splitlines()[1].startswith("Dec 2026"))
         self.assertIsNone(format_player_months({}))
+
+
+    def test_picture_has_a_bar_per_month_and_says_what_is_known(self):
+        saved = {"2026-08": {"players": None, "new_players": 3103}, "2026-11": {"players": 1285, "new_players": 567}}
+        png, words = render_player_months(saved, "2026-11")
+        with Image.open(BytesIO(png)) as picture:
+            self.assertEqual(picture.size, (2000, 632))
+        self.assertEqual(words, "Players per month. Nov 2026 567 new, 718 returning, 1,285 total; Aug 2026 3,103 new")
+        self.assertIsNone(render_player_months({}, "2026-11"))
+        render_player_months({"2026-11": {"players": 0, "new_players": 0}}, "2026-12")  # a month without anybody
 
 
 class SavingTests(IsolatedAsyncioTestCase):
