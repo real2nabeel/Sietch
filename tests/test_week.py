@@ -15,7 +15,7 @@ from cogs.server_monitor import SERVER_KEY, ServerMonitor
 from utils.activity import DAY, HOUR
 from utils.leaderboard_image import BOARD_MUTED, SCALE, _Canvas, board_font
 from utils.week import (
-    CELL, CELL_PAD, LABEL_FONT, NOTE_FONT, busy_weeks, change_width, clock, cover_weeks, donate_weeks, log_weeks, ordinal, parse_gametracker, player_weeks, render_week, week_tiles,
+    CELL, CELL_PAD, LABEL_FONT, MAX_HEIGHT, NOTE_FONT, busy_weeks, change_width, clock, cover_weeks, donate_weeks, log_weeks, ordinal, parse_gametracker, player_weeks, render_week, week_pages, week_tiles,
 )
 
 NOW = 1_798_329_600  # 27 December 2026, 00:00 UTC
@@ -134,9 +134,14 @@ class CardTests(TestCase):
 
     def test_picture_with_and_without_numbers(self):
         nothing = [{"average": None, "evening": None}] * 2, log_weeks({}, TODAY), [None, None], [None, None], None
-        for args in ((self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None), nothing):
-            with Image.open(BytesIO(render_week(week_tiles(*args)))) as picture:
-                self.assertEqual(picture.size, (2000, 2020))
+        full = self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None
+        for args, last in ((full, 1), (nothing, 1), ((*full, donate_weeks(self.visits(), TODAY)), 2)):
+            pages = week_pages(week_tiles(*args))
+            self.assertEqual([len(page) for page in pages], [3, last])
+            for page in pages:
+                with Image.open(BytesIO(render_week(page))) as picture:
+                    self.assertEqual(picture.width, 2000)
+                    self.assertLessEqual(picture.height, MAX_HEIGHT * SCALE)
 
     def test_texts_fit_their_boxes(self):
         canvas = _Canvas(10)
@@ -229,13 +234,14 @@ class CogTests(IsolatedAsyncioTestCase):
         self.cog.bot.db_live.get_donate_counts.side_effect = RuntimeError("no such table")  # the card comes without it
         with patch("cogs.server_monitor.time.time", return_value=NOW):
             await self.cog.post_activity_graph()
-        self.assertEqual({a["filename"] for a in payloads[0]["attachments"]}, {"dd2-week.png", "dd2-activity.png",
+        self.assertEqual({a["filename"] for a in payloads[0]["attachments"]}, {"dd2-week-1.png", "dd2-week-2.png", "dd2-activity.png",
                                                                                   "dd2-months.png"})
-        week, graph, _, months = payloads[0]["components"][0]["components"]
-        self.assertEqual(week["items"][0]["media"]["url"], "attachment://dd2-week.png")
+        week, more, graph, _, months = payloads[0]["components"][0]["components"]
+        self.assertEqual(week["items"][0]["media"]["url"], "attachment://dd2-week-1.png")
+        self.assertEqual(more["items"][0]["media"]["url"], "attachment://dd2-week-2.png")
         self.assertEqual(graph["items"][0]["media"]["url"], "attachment://dd2-activity.png")
         self.assertEqual(months["items"][0]["media"]["url"], "attachment://dd2-months.png")
-        self.cog.week_card = None
+        self.cog.week_cards = []
         self.cog.message_ids.clear()
         self.db.get_hourly_totals.side_effect = RuntimeError("database down")
         with self.assertLogs("cogs.server_monitor", "ERROR"):
