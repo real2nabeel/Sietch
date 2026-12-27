@@ -13,7 +13,7 @@ class OnlineTests(IsolatedAsyncioTestCase):
         return interaction.followup.send.await_args.kwargs["embed"]
 
     def assert_donate_link(self, embed):
-        self.assertIn("https://arabian-servers.com/donate", [f.value for f in embed.fields if "Support" in f.name][0])
+        self.assertIn("https://arabian-servers.com/donate?from=discord", [f.value for f in embed.fields if "Support" in f.name][0])
 
     async def test_player_list_links_to_the_donate_page(self):
         embed = await self.card([SimpleNamespace(name="Asha", score=12, duration=600.0)])

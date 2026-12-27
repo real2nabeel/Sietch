@@ -156,7 +156,7 @@ class MonitorTests(IsolatedAsyncioTestCase):
         self.assertEqual(picture["items"][0]["description"], "Online, Dust2, 11 of 32 players")
         self.assertIn("connect cs.arabian-servers.com:27015", connect["content"])
         self.assertIn("Any donation", donate["components"][0]["content"])
-        self.assertEqual(donate["accessory"]["url"], "https://arabian-servers.com/donate")
+        self.assertEqual(donate["accessory"]["url"], "https://arabian-servers.com/donate?from=discord")
         self.assertRegex(updated["content"], r"^-# Updated <t:\d+:R>$")
         self.assertEqual([b["url"] for b in buttons["components"]], ["https://arabian-servers.com"])
 

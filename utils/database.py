@@ -10,7 +10,7 @@ import re
 
 import aiomysql
 
-from utils.constants import DB_CONFIG_LIVE
+from utils.constants import DB_CONFIG_LIVE, DB_NAME_WEBSITE
 from utils.leveling import level_from_xp
 
 # Weapon "kill" columns in the weapon_kills table. In the history schema
@@ -436,6 +436,12 @@ class Database:
             "SELECT day, numbers FROM server_days WHERE server_key=%s AND day>=%s", (server_key, since),
         )
         return {row["day"]: json.loads(row["numbers"]) for row in rows}
+
+    async def get_donate_counts(self, since):
+        """Visits and button presses the website counted on its donate page, per day (UTC)."""
+        return await self.fetch_all(
+            f"SELECT day, what, size, came, times, people FROM `{DB_NAME_WEBSITE}`.donate_counts WHERE day>=%s", (since,),
+        )
 
     async def ensure_release_marks(self):
         await self.execute(

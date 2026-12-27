@@ -34,7 +34,7 @@ from utils.leaderboard_image import BOARD_GOLD, clean_name, render_places, rende
 from utils.server_monitor import ActivityWindow, human_count
 from utils.status_image import OFFLINE, map_title, render_status
 from utils.week import (
-    BUSY_BUCKET, BUSY_PLAYERS, WEEK, busy_weeks, cover_weeks, describe_week, log_weeks, parse_gametracker,
+    BUSY_BUCKET, BUSY_PLAYERS, WEEK, busy_weeks, cover_weeks, describe_week, donate_weeks, log_weeks, parse_gametracker,
     player_weeks, render_week, week_tiles,
 )
 
@@ -397,6 +397,14 @@ class ServerMonitor(commands.Cog):
         before = max((hour for hour in ranks if week_ago - 86400 <= hour <= week_ago), default=None)
         return {**ranks[latest], "before": before and ranks[before]["rank"]}
 
+    async def donate_numbers(self, today):
+        """Visits to the donate page, or None (the card then leaves them out) when they can't be read."""
+        try:
+            return donate_weeks(await self.bot.db_live.get_donate_counts(today - timedelta(days=4 * WEEK)), today)
+        except Exception as error:
+            logger.warning("Donate page counts unavailable: %s", error)
+            return None
+
     async def draw_week(self):
         """Refresh the "This week" picture."""
         wall, db = time.time(), self.bot.db_bot
@@ -408,7 +416,7 @@ class ServerMonitor(commands.Cog):
         buckets = {index: float(row["avg"]) for index, row in buckets.items() if row["samples"]}
         tiles = week_tiles(player_weeks(hours, wall, ACTIVITY_UTC_OFFSET), log_weeks(numbers, today),
                            cover_weeks(cover, wall), busy_weeks(buckets, wall, ACTIVITY_UTC_OFFSET),
-                           await self.gametracker_rank(wall))
+                           await self.gametracker_rank(wall), await self.donate_numbers(today))
         self.week_card = await asyncio.to_thread(render_week, tiles), describe_week(tiles)
 
     async def draw_months(self):

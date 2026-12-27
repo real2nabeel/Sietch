@@ -147,10 +147,47 @@ def clock(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def week_tiles(players, logs, cover, busy, rank):
-    """[(section title or None, its boxes)], the first section being the two wide boxes on top.
+DONATE_FROM = {"game": "the game", "discord": "Discord", "website": "the website", "other": "elsewhere"}
+DONATE_SIZES = {"1": "€1", "5": "€5", "20": "€20", "any": "Own amount"}
 
-    ``rank``: {"rank", "best", "before"} or None.
+
+def donate_weeks(rows, today):
+    """The donate page's counts for the last 7 days and the 7 before (None while those aren't complete)."""
+    def week(first, last):
+        out = {"opened": 0, "visitors": 0, "sizes": dict.fromkeys(DONATE_SIZES, 0), "came": {}}
+        for row in rows:
+            if not first <= row["day"] <= last:
+                continue
+            if row["what"] == "open":
+                out["opened"] += row["times"]
+                out["visitors"] += row["people"]
+                out["came"][row["came"]] = out["came"].get(row["came"], 0) + row["people"]
+            elif row["size"] in out["sizes"]:
+                out["sizes"][row["size"]] += row["times"]
+        return out
+    day = timedelta(days=1)
+    complete = any(row["day"] <= today - 13 * day for row in rows)
+    return week(today - 6 * day, today), week(today - 13 * day, today - 7 * day) if complete else None
+
+
+def donate_section(weeks):
+    this, last = weeks
+
+    def box(label, note, now, before):
+        return _tile(label, note, now, before, "{:,.0f}".format, change=None if last else "first week")
+    came = sorted(this["came"].items(), key=lambda item: -item[1])
+    return ("DONATE PAGE", [
+        box("Page opened", f"by {this['visitors']:,} visitor{'' if this['visitors'] == 1 else 's'}",
+            this["opened"], last and last["opened"]),
+        *(box(name, "PayPal button", this["sizes"][size], last and last["sizes"][size])
+          for size, name in DONATE_SIZES.items()),
+    ], ",  ".join(f"{people:,} from {DONATE_FROM.get(name, name)}" for name, people in came))
+
+
+def week_tiles(players, logs, cover, busy, rank, donate=None):
+    """[(section title or None, its boxes, maybe a line beside the title)], the first being the two wide boxes on top.
+
+    ``rank``: {"rank", "best", "before"} or None. ``donate``: from donate_weeks, or None to leave that part out.
     """
     (now, old), (this, last) = players, logs
     one, whole, share = "{:.1f}".format, "{:,.0f}".format, "{:.0%}".format
@@ -194,6 +231,7 @@ def week_tiles(players, logs, cover, busy, rank):
             _tile("Admin cover", f"with {BUSY_PLAYERS}+ players on", cover[0], cover[1], share,
                   change="counting from now" if cover[0] is None else None),
         ]),
+        *([donate_section(donate)] if donate else []),
     ]
 
 
@@ -253,10 +291,12 @@ def render_week(sections):
         canvas.text(x + CELL_PAD, first + 82, value, board_font(42), BOARD_TEXT, "lm")
         _change(canvas, right - change_width(canvas, change, direction, colour), first + 83, change, colour, direction)
     y = first + wide + gap
-    for title, tiles in rest:
+    for title, tiles, *detail in rest:
         columns, _ = panel_box(y, panel, len(tiles))
         canvas.box(side + CELL_PAD, y + 20, side + CELL_PAD + 5, y + 40, 2, BOARD_GOLD)
         canvas.text(side + CELL_PAD + 16, y + 31, title, board_font(24), BOARD_TEXT, "lm")
+        for line in detail:
+            canvas.text(WIDTH - side - CELL_PAD, y + 31, line, note_face, BOARD_MUTED, "rm")
         for x, (label, value, change, colour, direction, note) in zip(columns, tiles):
             if x != columns[0]:
                 divider(x, y + 66, y + panel - 24)
@@ -274,4 +314,4 @@ def describe_week(sections):
     return "This week. " + " ".join(
         (f"{title.capitalize()}, " if title else "") + ", ".join(
             f"{label} {value} ({change})" for label, value, change, *_ in tiles) + "."
-        for title, tiles in sections)[:1000]
+        for title, tiles, *_ in sections)[:1000]

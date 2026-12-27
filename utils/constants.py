@@ -37,7 +37,7 @@ SPECTATOR_BOT_NAMES = {"arabian-servers.com", "commands /skins /sp /stats"}
 WEBSITE_URL = "https://arabian-servers.com"
 CONNECT_ADDRESS = "cs.arabian-servers.com:27015"  # what players type; the bot itself asks SERVER_ADDRESS
 
-DONATE_URL = f"{WEBSITE_URL}/donate"
+DONATE_URL = f"{WEBSITE_URL}/donate?from=discord"  # the page counts where its visitors come from
 # Shown on the /ip and /online cards.
 DONATE_LINK = f"Any amount helps keep it online, even €1.\n[arabian-servers.com/donate]({DONATE_URL})"
 
@@ -171,6 +171,7 @@ CALL_REPORTS_PING_ROLE_ID = _int_env("CALL_REPORTS_PING_ROLE_ID")
 CALL_REPORTS_STAFF_ROLE_IDS = _id_list_env("CALL_REPORTS_STAFF_ROLE_IDS")
 CALL_REPORTS_POLL_SECONDS = max(2, _int_env("CALL_REPORTS_POLL_SECONDS", 5))
 DB_NAME_BANS = os.getenv("DB_NAME_BANS", "bans")
+DB_NAME_WEBSITE = os.getenv("DB_NAME_WEBSITE", "news")  # the donate page's visit counts are read from here
 
 # --- Highlight clips (cogs/clips.py) ---------------------------------------- #
 # The host-side job (clips/nightly.py) writes finished clips into CLIPS_DIR (mounted into the container); each
