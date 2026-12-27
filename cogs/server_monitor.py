@@ -34,8 +34,8 @@ from utils.leaderboard_image import BOARD_GOLD, clean_name, render_places, rende
 from utils.server_monitor import ActivityWindow, human_count
 from utils.status_image import OFFLINE, map_title, render_status
 from utils.week import (
-    BUSY_BUCKET, BUSY_PLAYERS, WEEK, busy_weeks, cover_weeks, describe_week, log_weeks, parse_gametracker,
-    player_weeks, render_week, week_tiles,
+    BUSY_BUCKET, BUSY_PLAYERS, WEEK, busy_weeks, cover_weeks, describe_week, donate_weeks, log_weeks, parse_gametracker,
+    player_weeks, render_week, week_pages, week_tiles,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,7 @@ class ServerMonitor(commands.Cog):
         self.last_server_days = None
         self.last_gametracker = None
         self.spectators = len(SPECTATOR_BOT_NAMES)  # the last number seen on the server
-        self.week_card = self.months_card = None  # (picture, description) last drawn
+        self.week_cards, self.months_card = [], None  # (picture, description) last drawn
         self.graph_period = "24h"
         self.period_view = None
 
@@ -397,8 +397,16 @@ class ServerMonitor(commands.Cog):
         before = max((hour for hour in ranks if week_ago - 86400 <= hour <= week_ago), default=None)
         return {**ranks[latest], "before": before and ranks[before]["rank"]}
 
+    async def donate_numbers(self, today):
+        """Visits to the donate page, or None (the card then leaves them out) when they can't be read."""
+        try:
+            return donate_weeks(await self.bot.db_live.get_donate_counts(today - timedelta(days=4 * WEEK)), today)
+        except Exception as error:
+            logger.warning("Donate page counts unavailable: %s", error)
+            return None
+
     async def draw_week(self):
-        """Refresh the "This week" picture."""
+        """Refresh the "This week" pictures."""
         wall, db = time.time(), self.bot.db_bot
         today, since = day_key(wall, 0), wall - 2 * WEEK * 86400
         hours = await db.get_hourly_totals(SERVER_KEY, since)
@@ -408,8 +416,9 @@ class ServerMonitor(commands.Cog):
         buckets = {index: float(row["avg"]) for index, row in buckets.items() if row["samples"]}
         tiles = week_tiles(player_weeks(hours, wall, ACTIVITY_UTC_OFFSET), log_weeks(numbers, today),
                            cover_weeks(cover, wall), busy_weeks(buckets, wall, ACTIVITY_UTC_OFFSET),
-                           await self.gametracker_rank(wall))
-        self.week_card = await asyncio.to_thread(render_week, tiles), describe_week(tiles)
+                           await self.gametracker_rank(wall), await self.donate_numbers(today))
+        self.week_cards = [(await asyncio.to_thread(render_week, page), describe_week(page))
+                           for page in week_pages(tiles)]
 
     async def draw_months(self):
         """Refresh the players per month picture."""
@@ -455,10 +464,9 @@ class ServerMonitor(commands.Cog):
         )
         select.callback = self.on_period_selected
         description = f"DD2 players, {period.label.lower()}: average and peak." if period else "DD2 players"
-        items = []
-        if self.week_card:
-            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-week.png",
-                                                                          description=self.week_card[1])))
+        items = [discord.ui.MediaGallery(discord.MediaGalleryItem(f"attachment://dd2-week-{number}.png",
+                                                                  description=card[1]))
+                 for number, card in enumerate(self.week_cards, 1)]
         items += [
             discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-activity.png",
                                                              description=description)),
@@ -474,7 +482,8 @@ class ServerMonitor(commands.Cog):
     def graph_files(self, png, description):
         """The pictures graph_view shows."""
         files = [discord.File(BytesIO(png), filename="dd2-activity.png", description=description)]
-        for name, card in (("week", self.week_card), ("months", self.months_card)):
+        cards = [(f"week-{number}", card) for number, card in enumerate(self.week_cards, 1)]
+        for name, card in (*cards, ("months", self.months_card)):
             if card:
                 files.append(discord.File(BytesIO(card[0]), filename=f"dd2-{name}.png", description=card[1]))
         return files

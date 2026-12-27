@@ -13,9 +13,9 @@ from discord.http import handle_message_parameters
 
 from cogs.server_monitor import SERVER_KEY, ServerMonitor
 from utils.activity import DAY, HOUR
-from utils.leaderboard_image import SCALE, _Canvas, board_font
+from utils.leaderboard_image import BOARD_MUTED, SCALE, _Canvas, board_font
 from utils.week import (
-    CELL, CELL_PAD, LABEL_FONT, NOTE_FONT, busy_weeks, change_width, clock, cover_weeks, log_weeks, ordinal, parse_gametracker, player_weeks, render_week, week_tiles,
+    CELL, CELL_PAD, LABEL_FONT, MAX_HEIGHT, NOTE_FONT, busy_weeks, change_width, clock, cover_weeks, donate_weeks, log_weeks, ordinal, parse_gametracker, player_weeks, render_week, week_pages, week_tiles,
 )
 
 NOW = 1_798_329_600  # 27 December 2026, 00:00 UTC
@@ -93,7 +93,7 @@ class CardTests(TestCase):
     BUSY = [(1145, 1640), (1245, 1645)]
 
     def tiles(self, *args):
-        return {t[0]: t[1:] for _, tiles in week_tiles(*args) for t in tiles}
+        return {t[0]: t[1:] for _, tiles, *_ in week_tiles(*args) for t in tiles}
 
     def logs(self):
         numbers = dict(logged(age) for age in range(8, 22))
@@ -111,24 +111,53 @@ class CardTests(TestCase):
         self.assertEqual(tiles["GameTracker rank"][:4], ("478th", "from 500th", "#58c26b", -1))
         self.assertEqual(tiles["Busy hours"][:3], ("19:05 to 03:20", "was 20:45 to 03:25", "#58c26b"))
 
+    def visits(self, times=1):
+        def row(age, what, size, came, n, people):
+            return {"day": TODAY - timedelta(days=age), "what": what, "size": size, "came": came,
+                    "times": n * times, "people": people * times}
+        return [row(0, "open", "", "game", 5, 4), row(6, "open", "", "discord", 3, 3), row(1, "click", "5", "game", 2, 1),
+                row(2, "click", "any", "website", 1, 1), row(7, "open", "", "website", 9, 9), row(7, "click", "1", "game", 1, 1)]
+
+    def test_donate_page(self):
+        args = self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None
+        self.assertNotIn("Page opened", self.tiles(*args))
+        tiles = self.tiles(*args, donate_weeks(self.visits(), TODAY))
+        self.assertEqual(tiles["Page opened"], ("8", "first week", BOARD_MUTED, 0, "by 7 visitors"))
+        self.assertEqual([tiles[name][0] for name in ("€1", "€5", "€20", "Own amount")], ["0", "2", "0", "1"])
+        older = [{**self.visits()[0], "day": TODAY - timedelta(days=13)}]
+        tiles = self.tiles(*args, donate_weeks(self.visits() + older, TODAY))
+        self.assertEqual(tiles["Page opened"][:2], ("8", "from 14"))
+        self.assertEqual([tiles[name][1] for name in ("€1", "€5", "€20")], ["from 1", "from 0", "same as before"])
+        self.assertEqual(self.tiles(*args, donate_weeks([], TODAY))["Page opened"][0], "0")
+        self.assertEqual(week_tiles(*args, donate_weeks(self.visits(), TODAY))[-1][2],
+                         "4 from the game,  3 from Discord")
+
     def test_picture_with_and_without_numbers(self):
         nothing = [{"average": None, "evening": None}] * 2, log_weeks({}, TODAY), [None, None], [None, None], None
-        for args in ((self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None), nothing):
-            with Image.open(BytesIO(render_week(week_tiles(*args)))) as picture:
-                self.assertEqual(picture.size, (2000, 2020))
+        full = self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None
+        for args, last in ((full, 1), (nothing, 1), ((*full, donate_weeks(self.visits(), TODAY)), 2)):
+            pages = week_pages(week_tiles(*args))
+            self.assertEqual([len(page) for page in pages], [3, last])
+            for page in pages:
+                with Image.open(BytesIO(render_week(page))) as picture:
+                    self.assertEqual(picture.width, 2000)
+                    self.assertLessEqual(picture.height, MAX_HEIGHT * SCALE)
 
     def test_texts_fit_their_boxes(self):
         canvas = _Canvas(10)
         for args in ((self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None),
-                     (self.PLAYERS, log_weeks({}, TODAY), [None, None], [None, None], None)):
+                     (self.PLAYERS, log_weeks({}, TODAY), [None, None], [None, None], None, donate_weeks([], TODAY)),
+                     (self.PLAYERS, self.logs(), [0.5, 0.4], self.BUSY, None, donate_weeks(self.visits(321), TODAY))):
             def length(text, face):
                 return canvas.draw.textlength(text, font=board_font(*face)) / SCALE
             (_, wide), *sections = week_tiles(*args)
-            for _, tiles in sections:
+            for title, tiles, *detail in sections:
+                for line in detail:
+                    self.assertLess(length(title, (24, 700)) + length(line, NOTE_FONT), 4 * CELL - 100, line)
                 for label, _, change, colour, direction, note in tiles:
                     for text, size in ((label, length(label, LABEL_FONT)), (note, length(note, NOTE_FONT)),
                                        (change, change_width(canvas, change, direction, colour))):
-                        self.assertLessEqual(size, CELL - CELL_PAD - 8, text)
+                        self.assertLessEqual(size, 4 * CELL / len(tiles) - CELL_PAD - 8, text)
             for label, value, change, colour, direction, note in wide:
                 self.assertLess(length(value, (42, 700)) + change_width(canvas, change, direction, colour),
                                 2 * CELL - 2 * CELL_PAD, label)
@@ -202,15 +231,17 @@ class CogTests(IsolatedAsyncioTestCase):
         for method, empty in (("get_hourly_totals", []), ("get_admin_cover", []), ("get_server_days", {}),
                               ("get_activity_buckets", {})):
             getattr(self.db, method).return_value = empty
+        self.cog.bot.db_live.get_donate_counts.side_effect = RuntimeError("no such table")  # the card comes without it
         with patch("cogs.server_monitor.time.time", return_value=NOW):
             await self.cog.post_activity_graph()
-        self.assertEqual({a["filename"] for a in payloads[0]["attachments"]}, {"dd2-week.png", "dd2-activity.png",
+        self.assertEqual({a["filename"] for a in payloads[0]["attachments"]}, {"dd2-week-1.png", "dd2-week-2.png", "dd2-activity.png",
                                                                                   "dd2-months.png"})
-        week, graph, _, months = payloads[0]["components"][0]["components"]
-        self.assertEqual(week["items"][0]["media"]["url"], "attachment://dd2-week.png")
+        week, more, graph, _, months = payloads[0]["components"][0]["components"]
+        self.assertEqual(week["items"][0]["media"]["url"], "attachment://dd2-week-1.png")
+        self.assertEqual(more["items"][0]["media"]["url"], "attachment://dd2-week-2.png")
         self.assertEqual(graph["items"][0]["media"]["url"], "attachment://dd2-activity.png")
         self.assertEqual(months["items"][0]["media"]["url"], "attachment://dd2-months.png")
-        self.cog.week_card = None
+        self.cog.week_cards = []
         self.cog.message_ids.clear()
         self.db.get_hourly_totals.side_effect = RuntimeError("database down")
         with self.assertLogs("cogs.server_monitor", "ERROR"):

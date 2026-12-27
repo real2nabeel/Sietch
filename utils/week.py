@@ -147,10 +147,47 @@ def clock(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def week_tiles(players, logs, cover, busy, rank):
-    """[(section title or None, its boxes)], the first section being the two wide boxes on top.
+DONATE_FROM = {"game": "the game", "discord": "Discord", "website": "the website", "other": "elsewhere"}
+DONATE_SIZES = {"1": "€1", "5": "€5", "20": "€20", "any": "Own amount"}
 
-    ``rank``: {"rank", "best", "before"} or None.
+
+def donate_weeks(rows, today):
+    """The donate page's counts for the last 7 days and the 7 before (None while those aren't complete)."""
+    def week(first, last):
+        out = {"opened": 0, "visitors": 0, "sizes": dict.fromkeys(DONATE_SIZES, 0), "came": {}}
+        for row in rows:
+            if not first <= row["day"] <= last:
+                continue
+            if row["what"] == "open":
+                out["opened"] += row["times"]
+                out["visitors"] += row["people"]
+                out["came"][row["came"]] = out["came"].get(row["came"], 0) + row["people"]
+            elif row["size"] in out["sizes"]:
+                out["sizes"][row["size"]] += row["times"]
+        return out
+    day = timedelta(days=1)
+    complete = any(row["day"] <= today - 13 * day for row in rows)
+    return week(today - 6 * day, today), week(today - 13 * day, today - 7 * day) if complete else None
+
+
+def donate_section(weeks):
+    this, last = weeks
+
+    def box(label, note, now, before):
+        return _tile(label, note, now, before, "{:,.0f}".format, change=None if last else "first week")
+    came = sorted(this["came"].items(), key=lambda item: -item[1])
+    return ("DONATE PAGE", [
+        box("Page opened", f"by {this['visitors']:,} visitor{'' if this['visitors'] == 1 else 's'}",
+            this["opened"], last and last["opened"]),
+        *(box(name, "PayPal button", this["sizes"][size], last and last["sizes"][size])
+          for size, name in DONATE_SIZES.items()),
+    ], ",  ".join(f"{people:,} from {DONATE_FROM.get(name, name)}" for name, people in came))
+
+
+def week_tiles(players, logs, cover, busy, rank, donate=None):
+    """[(section title or None, its boxes, maybe a line beside the title)], the first being the two wide boxes on top.
+
+    ``rank``: {"rank", "best", "before"} or None. ``donate``: from donate_weeks, or None to leave that part out.
     """
     (now, old), (this, last) = players, logs
     one, whole, share = "{:.1f}".format, "{:,.0f}".format, "{:.0%}".format
@@ -194,6 +231,7 @@ def week_tiles(players, logs, cover, busy, rank):
             _tile("Admin cover", f"with {BUSY_PLAYERS}+ players on", cover[0], cover[1], share,
                   change="counting from now" if cover[0] is None else None),
         ]),
+        *([donate_section(donate)] if donate else []),
     ]
 
 
@@ -225,14 +263,22 @@ def _change(canvas, x, y, change, colour, direction):
     canvas.text(x, y, change, board_font(*CHANGE_FONT), fill, "lm")
 
 
+MAX_HEIGHT = WIDTH * 350 // 566  # Discord shows a taller picture smaller, because it is never over 350 pixels high
+
+
+def week_pages(sections):
+    """The sections, split over pictures that Discord shows at full width (see MAX_HEIGHT)."""
+    return [sections[:3], sections[3:]]
+
+
 def render_week(sections):
-    """PNG: a wide row on top, then one panel per section with four numbers side by side."""
-    side, gap, first, wide, panel = 24, 18, 96, 122, 238
-    (_, top), *rest = sections
-    canvas = _Canvas(first + wide + len(rest) * (gap + panel) + side)
-    canvas.box(0, 0, WIDTH, 4, 0, BOARD_GOLD)
-    canvas.text(side, 52, "THIS WEEK", board_font(46), BOARD_TEXT, "lm")
-    canvas.text(WIDTH - side, 54, "compared with the week before", board_font(24, 600), BOARD_MUTED, "rm")
+    """PNG of one page of week_tiles: a panel per section, under the title and the two wide boxes on the first page."""
+    side, gap, wide, panel = 24, 12, 100, 198
+    top = sections[0][1] if sections[0][0] is None else None
+    rest = sections[1:] if top else sections
+    first = 70 if top else side
+    height = first + (wide + gap if top else 0) + len(rest) * (panel + gap) - gap + (18 if top else side)
+    canvas = _Canvas(height)
     label_face, note_face = board_font(*LABEL_FONT), board_font(*NOTE_FONT)
 
     def panel_box(y, height, columns):
@@ -243,35 +289,42 @@ def render_week(sections):
     def divider(x, y0, y1):
         canvas.box(x - 0.5, y0, x + 0.5, y1, 0, BOARD_LINE)
 
-    columns, width = panel_box(first, wide, 2)
-    for x, (label, value, change, colour, direction, note) in zip(columns, top):
-        if x != columns[0]:
-            divider(x, first + 22, first + wide - 22)
-        right = x + width - CELL_PAD
-        canvas.text(x + CELL_PAD, first + 34, label, label_face, BOARD_MUTED, "lm")
-        canvas.text(right, first + 34, note, note_face, BOARD_MUTED, "rm")
-        canvas.text(x + CELL_PAD, first + 82, value, board_font(42), BOARD_TEXT, "lm")
-        _change(canvas, right - change_width(canvas, change, direction, colour), first + 83, change, colour, direction)
-    y = first + wide + gap
-    for title, tiles in rest:
+    canvas.box(0, 0, WIDTH, 4, 0, BOARD_GOLD)
+    y = first
+    if top:
+        canvas.text(side, 38, "THIS WEEK", board_font(42), BOARD_TEXT, "lm")
+        canvas.text(WIDTH - side, 40, "compared with the week before", board_font(24, 600), BOARD_MUTED, "rm")
+        columns, width = panel_box(y, wide, 2)
+        for x, (label, value, change, colour, direction, note) in zip(columns, top):
+            if x != columns[0]:
+                divider(x, y + 16, y + wide - 16)
+            right = x + width - CELL_PAD
+            canvas.text(x + CELL_PAD, y + 26, label, label_face, BOARD_MUTED, "lm")
+            canvas.text(right, y + 26, note, note_face, BOARD_MUTED, "rm")
+            canvas.text(x + CELL_PAD, y + 68, value, board_font(42), BOARD_TEXT, "lm")
+            _change(canvas, right - change_width(canvas, change, direction, colour), y + 69, change, colour, direction)
+        y += wide + gap
+    for title, tiles, *detail in rest:
         columns, _ = panel_box(y, panel, len(tiles))
-        canvas.box(side + CELL_PAD, y + 20, side + CELL_PAD + 5, y + 40, 2, BOARD_GOLD)
-        canvas.text(side + CELL_PAD + 16, y + 31, title, board_font(24), BOARD_TEXT, "lm")
+        canvas.box(side + CELL_PAD, y + 16, side + CELL_PAD + 5, y + 36, 2, BOARD_GOLD)
+        canvas.text(side + CELL_PAD + 16, y + 27, title, board_font(24), BOARD_TEXT, "lm")
+        for line in detail:
+            canvas.text(WIDTH - side - CELL_PAD, y + 27, line, note_face, BOARD_MUTED, "rm")
         for x, (label, value, change, colour, direction, note) in zip(columns, tiles):
             if x != columns[0]:
-                divider(x, y + 66, y + panel - 24)
+                divider(x, y + 54, y + panel - 18)
             x += CELL_PAD
-            canvas.text(x, y + 75, label, label_face, BOARD_MUTED, "lm")
-            canvas.text(x, y + 121, value, board_font(56), BOARD_TEXT if value != "Soon" else BOARD_MUTED, "lm")
-            canvas.text(x, y + 162, note, note_face, BOARD_MUTED, "lm")
-            _change(canvas, x, y + 200, change, colour, direction)
+            canvas.text(x, y + 62, label, label_face, BOARD_MUTED, "lm")
+            canvas.text(x, y + 101, value, board_font(50), BOARD_TEXT if value != "Soon" else BOARD_MUTED, "lm")
+            canvas.text(x, y + 137, note, note_face, BOARD_MUTED, "lm")
+            _change(canvas, x, y + 170, change, colour, direction)
         y += panel + gap
     return canvas.png()
 
 
 def describe_week(sections):
     """The picture in words, for screen readers."""
-    return "This week. " + " ".join(
+    return ("This week. " if sections[0][0] is None else "") + " ".join(
         (f"{title.capitalize()}, " if title else "") + ", ".join(
             f"{label} {value} ({change})" for label, value, change, *_ in tiles) + "."
-        for title, tiles in sections)[:1000]
+        for title, tiles, *_ in sections)[:1000]
