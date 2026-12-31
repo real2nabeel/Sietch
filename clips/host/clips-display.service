@@ -8,7 +8,8 @@ Description=GPU X server for CS clip rendering (display :98)
 After=systemd-user-sessions.service
 
 [Service]
-Environment=CLIPS_USER=nabeel
+# The desktop user Steam runs as: change this before installing.
+Environment=CLIPS_USER=your-user
 ExecStartPre=/bin/sh -c 'echo on > /sys/class/drm/card0-HDMI-A-1/status'
 ExecStartPre=/bin/sh -c 'f=/home/$CLIPS_USER/.Xauthority; touch $f; chown $CLIPS_USER: $f; runuser -u $CLIPS_USER -- xauth -f $f list :98 | grep -q . || runuser -u $CLIPS_USER -- xauth -f $f add :98 . $(mcookie)'
 ExecStart=/usr/lib/xorg/Xorg :98 -config /etc/X11/xorg-clips.conf -auth /home/${CLIPS_USER}/.Xauthority -nolisten tcp -novtswitch vt7

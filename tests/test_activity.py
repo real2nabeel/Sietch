@@ -157,6 +157,7 @@ class RecordingTests(IsolatedAsyncioTestCase):
         self.db_live = SimpleNamespace(get_admins=AsyncMock(return_value=self.admins))
         self.bot = SimpleNamespace(db_bot=self.db_bot, db_live=self.db_live, user=SimpleNamespace(id=88))
         self.cog = ServerMonitor(self.bot)
+        self.cog.spectators = 2  # a recorder and an advert bot
 
     async def test_offline_poll_records_gap_and_skips_rank_table(self):
         await self.cog.record_players(None, 1000)
@@ -214,6 +215,7 @@ class GraphCardTests(IsolatedAsyncioTestCase):
         )
         self.bot = SimpleNamespace(db_bot=self.db_bot, user=SimpleNamespace(id=88))
         self.cog = ServerMonitor(self.bot)
+        self.cog.spectators = 2  # a recorder and an advert bot
 
     def select_of(self, view):
         components = view.to_components()

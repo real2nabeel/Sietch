@@ -208,7 +208,7 @@ def draw_releases(draw, marks, top, bottom, right):
         draw.text((min(x, right - draw.textlength(name, font=face)), top - 8), name, font=face, fill=RELEASE, anchor="ls")
 
 
-def render_activity_graph(points, start, period, updated_at, offset_hours, server_name="DD2", first_ts=None,
+def render_activity_graph(points, start, period, updated_at, offset_hours, server_name="GAME", first_ts=None,
                           releases=()):
     """1800x880 PNG of average and peak human players per bucket.
 

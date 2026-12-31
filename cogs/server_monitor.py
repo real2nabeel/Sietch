@@ -19,8 +19,8 @@ from utils.constants import (
     ACTIVITY_HUMAN_THRESHOLD, ACTIVITY_SUSTAIN_SECONDS, ACTIVITY_REARM_BELOW,
     ACTIVITY_REARM_SECONDS, ACTIVITY_COOLDOWN_SECONDS, AUTO_ROLE_IDS, LEADERBOARD_REFRESH_SECONDS,
     STAFF_ACTIVITY_CHANNEL_ID, ADMIN_FLAG, ACTIVITY_REFRESH_SECONDS, ACTIVITY_HISTORY_DAYS,
-    ACTIVITY_UTC_OFFSET, CONNECT_ADDRESS, DONATE_URL, LEADERBOARD_CHANNEL_ID, LEADERBOARD_LINK,
-    SEASON_NAME, SPECTATOR_BOT_NAMES, STAFF_REPORTS_DIR, WEBSITE_URL,
+    ACTIVITY_UTC_OFFSET, CONNECT_ADDRESS, DONATE_NOTE, DONATE_URL, JOIN_HINT, LEADERBOARD_CHANNEL_ID, LEADERBOARD_URL,
+    SEASON_NAME, SERVER_LABEL, SPECTATOR_BOT_NAMES, STAFF_REPORTS_DIR, WEBSITE_URL,
 )
 from utils.activity import (
     PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, format_admin_table,
@@ -149,17 +149,20 @@ class ServerMonitor(commands.Cog):
         note = f"-# Updated <t:{int(updated.timestamp())}:R>"
         if not online and self.last_success is not None:
             note += f" · Last online <t:{int(self.last_success)}:R>"
-        container = discord.ui.Container(
-            discord.ui.TextDisplay("## 🎮 DD2 Server"),
+        items = [
+            discord.ui.TextDisplay(f"## 🎮 {SERVER_LABEL} Server"),
             discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://server-status.jpg", description=description)),
-            discord.ui.TextDisplay(f"**Join from your CS console**\n{log_code_block(f'connect {CONNECT_ADDRESS}')}"),
+            discord.ui.TextDisplay(f"**{JOIN_HINT}**\n{log_code_block(f'connect {CONNECT_ADDRESS}')}"),
             discord.ui.Separator(),
-            discord.ui.Section("**Help keep the server online**\nAny donation is appreciated, even €1.",
-                               accessory=discord.ui.Button(label="Donate", emoji="❤️", url=DONATE_URL)),
-            discord.ui.Separator(),
-            discord.ui.TextDisplay(note),
-            discord.ui.ActionRow(discord.ui.Button(label="Visit the website", url=WEBSITE_URL)),
-            accent_colour=discord.Colour.from_str(BOARD_GOLD if online else OFFLINE))
+        ]
+        if DONATE_URL:
+            items += [discord.ui.Section(f"**Help keep the server online**\n{DONATE_NOTE}",
+                                         accessory=discord.ui.Button(label="Donate", emoji="❤️", url=DONATE_URL)),
+                      discord.ui.Separator()]
+        items.append(discord.ui.TextDisplay(note))
+        if WEBSITE_URL:
+            items.append(discord.ui.ActionRow(discord.ui.Button(label="Visit the website", url=WEBSITE_URL)))
+        container = discord.ui.Container(*items, accent_colour=discord.Colour.from_str(BOARD_GOLD if online else OFFLINE))
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(container)
         return view, file
@@ -211,7 +214,8 @@ class ServerMonitor(commands.Cog):
         if not players:
             container.add_item(discord.ui.TextDisplay("No ranked players yet this season."))
         container.add_item(discord.ui.TextDisplay(f"-# Updated <t:{int(updated.timestamp())}:R>"))
-        container.add_item(discord.ui.ActionRow(discord.ui.Button(label="Full leaderboard", url=LEADERBOARD_LINK)))
+        if LEADERBOARD_URL:
+            container.add_item(discord.ui.ActionRow(discord.ui.Button(label="Full leaderboard", url=LEADERBOARD_URL)))
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(container)
         return view, files
@@ -451,7 +455,7 @@ class ServerMonitor(commands.Cog):
         rows = await fetch(SERVER_KEY, end - period.seconds - period.bucket, period.bucket, ACTIVITY_UTC_OFFSET * 3600)
         start, points = build_series(rows, period, end, ACTIVITY_UTC_OFFSET)
         png = await asyncio.to_thread(render_activity_graph, points, start, period, discord.utils.utcnow(),
-                                      ACTIVITY_UTC_OFFSET, first_ts=first,
+                                      ACTIVITY_UTC_OFFSET, server_name=SERVER_LABEL, first_ts=first,
                                       releases=await self.bot.db_bot.get_release_marks(start))
         return png, period
 
@@ -463,17 +467,17 @@ class ServerMonitor(commands.Cog):
                      for value, label in PERIOD_OPTIONS],
         )
         select.callback = self.on_period_selected
-        description = f"DD2 players, {period.label.lower()}: average and peak." if period else "DD2 players"
-        items = [discord.ui.MediaGallery(discord.MediaGalleryItem(f"attachment://dd2-week-{number}.png",
+        description = f"{SERVER_LABEL} players, {period.label.lower()}: average and peak." if period else f"{SERVER_LABEL} players"
+        items = [discord.ui.MediaGallery(discord.MediaGalleryItem(f"attachment://server-week-{number}.png",
                                                                   description=card[1]))
                  for number, card in enumerate(self.week_cards, 1)]
         items += [
-            discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-activity.png",
+            discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://server-activity.png",
                                                              description=description)),
             discord.ui.ActionRow(select),
         ]
         if self.months_card:
-            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://dd2-months.png",
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://server-months.png",
                                                                           description=self.months_card[1])))
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(discord.ui.Container(*items))
@@ -481,11 +485,11 @@ class ServerMonitor(commands.Cog):
 
     def graph_files(self, png, description):
         """The pictures graph_view shows."""
-        files = [discord.File(BytesIO(png), filename="dd2-activity.png", description=description)]
+        files = [discord.File(BytesIO(png), filename="server-activity.png", description=description)]
         cards = [(f"week-{number}", card) for number, card in enumerate(self.week_cards, 1)]
         for name, card in (*cards, ("months", self.months_card)):
             if card:
-                files.append(discord.File(BytesIO(card[0]), filename=f"dd2-{name}.png", description=card[1]))
+                files.append(discord.File(BytesIO(card[0]), filename=f"server-{name}.png", description=card[1]))
         return files
 
     async def on_period_selected(self, interaction: discord.Interaction):
@@ -523,7 +527,7 @@ class ServerMonitor(commands.Cog):
         )
         embed.add_field(name="Admins", value=str(len(rows)))
         embed.add_field(name="Online now", value=str(online))
-        embed.set_footer(text=f"Hours on DD2 · days end at midnight {zone_label(ACTIVITY_UTC_OFFSET)} · "
+        embed.set_footer(text=f"Hours on {SERVER_LABEL} · days end at midnight {zone_label(ACTIVITY_UTC_OFFSET)} · "
                               "Season is rank system play time • Updated")
         return embed
 
@@ -576,7 +580,7 @@ class ServerMonitor(commands.Cog):
         await self.upsert_message("admin_activity", self.staff_channel(), embed=await self.admin_activity_embed())
 
     # ---------------- slash commands ----------------
-    @app_commands.command(name="server-activity", description="[Admin] Players on the DD2 server over time")
+    @app_commands.command(name="server-activity", description=f"[Admin] Players on the {SERVER_LABEL} server over time"[:100])
     @app_commands.describe(period="Time span to show (default: last 24 hours)")
     @app_commands.choices(period=[app_commands.Choice(name=label, value=value) for value, label in PERIOD_OPTIONS])
     @app_commands.default_permissions(manage_guild=True)
@@ -587,10 +591,10 @@ class ServerMonitor(commands.Cog):
         await interaction.response.defer(ephemeral=True)
         png, _ = await self.activity_png(key)
         await interaction.followup.send(content=await self.safe_player_months_text(),
-                                        file=discord.File(BytesIO(png), filename=f"dd2-activity-{key}.png"),
+                                        file=discord.File(BytesIO(png), filename=f"server-activity-{key}.png"),
                                         ephemeral=True)
 
-    @app_commands.command(name="admin-activity", description="[Admin] Hours each admin has spent on the DD2 server")
+    @app_commands.command(name="admin-activity", description=f"[Admin] Hours each admin has spent on the {SERVER_LABEL} server"[:100])
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.checks.has_permissions(manage_guild=True)
     async def admin_activity(self, interaction: discord.Interaction):

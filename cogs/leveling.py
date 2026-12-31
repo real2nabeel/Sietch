@@ -1,6 +1,6 @@
 """Discord activity leveling: XP from text + voice, level roles, leaderboard.
 
-This system is intentionally separate from the in-game CS 1.6 rank/XP. Because
+This system is intentionally separate from the in-game rank/XP. Because
 the XP here can decide a cash-prize contest, several anti-abuse guards are built
 in (per-user text cooldown, minimum message length, voice presence/deafen
 checks) and an admin /xp-audit view exposes message/voice counters next to XP so
@@ -28,7 +28,6 @@ from utils.leveling import (
 )
 
 XP_PAGE_SIZE = 15
-ARABIAN_COLOR = BRAND_COLOR
 
 
 def _short_name(name, limit=16):
@@ -220,7 +219,7 @@ class Leveling(commands.Cog):
         desc = f"🎉 {member.mention} just reached **Level {new_level}**!"
         if role is not None:
             desc += f"\nUnlocked the {role.mention} role."
-        embed = make_embed(section="Discord activity", title="🎉 Level up!", description=desc, color=ARABIAN_COLOR)
+        embed = make_embed(section="Discord activity", title="🎉 Level up!", description=desc, color=BRAND_COLOR)
         embed.set_thumbnail(url=member.display_avatar.url)
         embed.set_footer(text="Keep chatting and joining voice to earn XP")
         try:
@@ -268,7 +267,7 @@ class Leveling(commands.Cog):
         embed = make_embed(section="Discord activity",
             title=f"📈 {member.display_name}",
             description=f"{member.mention} · **Level {lvl}**",
-            color=rank_role.color if rank_role else ARABIAN_COLOR,
+            color=rank_role.color if rank_role else BRAND_COLOR,
         )
         if member.display_avatar:
             embed.set_thumbnail(url=member.display_avatar.url)
@@ -312,7 +311,7 @@ class Leveling(commands.Cog):
         embed = make_embed(section="Discord activity",
             title="🏆 Discord Activity Leaderboard",
             description=self._xptop_table(guild, rows, offset),
-            color=ARABIAN_COLOR,
+            color=BRAND_COLOR,
         )
         embed.set_footer(text=f"Page {page} / {max_page}  ·  {total:,} ranked members")
         return embed, total
@@ -400,7 +399,7 @@ class Leveling(commands.Cog):
 
         embed = make_embed(section="Discord activity",
             title="📥 Level Role Import",
-            color=ARABIAN_COLOR,
+            color=BRAND_COLOR,
             description=(
                 f"Matched **{len(mapped)}** of {len(DEFAULT_RANK_NAMES)} ranks "
                 "by role name (case-insensitive)."
@@ -437,7 +436,7 @@ class Leveling(commands.Cog):
         embed = make_embed(section="Discord activity",
             title="🎚️ Level Roles",
             description="\n".join(lines),
-            color=ARABIAN_COLOR,
+            color=BRAND_COLOR,
         )
         await interaction.response.send_message(embed=embed)
 

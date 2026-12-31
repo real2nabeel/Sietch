@@ -1,4 +1,4 @@
-"""Async MySQL data access layer for the Arabian CS 1.6 rank database.
+"""Async MySQL data access layer for the game rank database.
 
 All queries run against the ``rank_system`` and ``weapon_kills`` tables through
 an aiomysql connection pool so the Discord event loop is never blocked.

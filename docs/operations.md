@@ -1,0 +1,216 @@
+# Operating Sietch
+
+How each part behaves once it runs, the permissions it needs, and what it does when something fails.
+Settings are environment variables; [`.env.example`](../.env.example) lists all of them.
+
+## Live dashboard and activity alerts
+
+Set `DASHBOARD_CHANNEL_ID` to a text channel for the live server card. The bot
+creates one message, stores its ID in the bot database, and checks the server every
+60 seconds. The card has a picture with the map and the players online (without the
+clients in `SPECTATOR_NAMES`), the connect command, and website and donation buttons. It is
+edited when something changes, and at least every 10 minutes. Failed queries show an
+unreachable state with no stale map or player count. If the message is deleted, it creates a replacement. The bot pins
+the card when it has Manage Messages; otherwise staff can pin it manually.
+
+Members opt into the alert role through Discord's Channels & Roles menu. Set
+`ACTIVITY_ALERT_ROLE_ID` and `ACTIVITY_ALERT_CHANNEL_ID` as before. The bot no
+longer assigns subscription roles or posts buttons. On upgrade it deletes its
+saved old subscription panel from the currently configured alert/dashboard
+channels and clears the panel ID. If that panel lives in a previous channel,
+staff must remove it manually. Keep the role out of `AUTO_ROLE_IDS`.
+
+Set `LEADERBOARD_CHANNEL_ID` to a text channel for the season scoreboard, and
+`SEASON_NAME` to the name in its title. It is one Components V2 message with the
+season's best 15 ranked players: cards for the top three with their Steam
+pictures, a table with MMR, rank, kills and K/D for the rest, and a link to the
+full leaderboard. The order is by skill rating. Every
+`LEADERBOARD_REFRESH_SECONDS` (default 300), the bot checks the data and edits
+that same message only when something on it changed. It recovers the message ID
+after restarts and replaces a deleted message. A scoreboard still in
+`DASHBOARD_CHANNEL_ID` is deleted once the new one is posted.
+
+The bot creates a small `server_leaderboard` table automatically in `DB_NAME_BOT`
+to save that message ID; it does not store ranking snapshots. Rendering runs in
+a worker thread. Query/render/upload failures preserve the previous board and
+are retried at the next interval. The pictures use Rajdhani (`utils/fonts`, SIL
+Open Font License); names in other scripts use DejaVu, which Docker installs, or
+Arial on Windows. The scoreboard channel additionally needs **Attach Files**.
+
+The default alert conditions are:
+
+- At least **15 reported humans** for **120 seconds** before an alert.
+- After alerting, fewer than **4 humans** for **300 seconds** to re-arm.
+- At least **7,200 seconds (2 hours)** between alerts.
+- Bot counts are subtracted from the total reported by A2S_INFO. Missing or
+  inconsistent counts are unknown and cannot qualify or re-arm an alert.
+- Polls occur every **30 seconds**. Failed queries and long sampling gaps reset
+  the continuous-condition timers. Conditions are checked at sample times.
+
+The dashboard uses total occupancy, while alerts use humans only. These are
+server-reported counts; plugins that spoof population can make them inaccurate.
+No rules query or extra game plugin is needed.
+
+Armed/disarmed state and the last alert time are persisted in `server_monitor`,
+keyed by Discord guild and game-server address. On restart, the two-minute and
+five-minute observation windows start fresh so downtime never counts as proof
+of sustained population. The bot reserves an alert in the database before
+sending it to avoid duplicate pings on restart. If sending fails or the process
+crashes at that point, that cycle may be skipped and the cooldown still applies.
+Run one bot instance. A crash between creating a dashboard/leaderboard message and
+saving its ID can leave an orphan message that staff should remove manually.
+
+The bot needs View Channel, Send Messages, Embed Links, and Read Message History
+in the configured text channels. Manage Roles is no longer needed for activity
+alerts (it is still needed for automatic member/level roles).
+For a non-mentionable alert role, grant **Mention @everyone, @here, and All Roles**
+to the bot in the alert channel only. Each alert explicitly permits mentions of
+only the configured role. Alternatively, a mentionable role works, but other
+members may then be able to ping it too. Dashboard/leaderboard messages never ping.
+
+All thresholds and intervals are configurable in `.env.example`. Blank channel
+IDs disable the corresponding feature. `GUILD_ID` is required and all configured
+channels must belong to that guild. Deploy changes with:
+
+```bash
+docker compose up -d --build --force-recreate bot
+```
+
+## Patch notes
+
+`utils/patch_notes.py` posts release notes as cards: one for players in
+`PATCH_NOTES_CHANNEL_ID`, and one with the "For admins" section in
+`ADMIN_PATCH_NOTES_CHANNEL_ID`, which must be private. The notes are text:
+
+```
+# v1.41.0
+date: 2026-12-27
+
+## Weapons
+- **AWP:** limit raised from 2 to 3 per team
+
+## For admins
+## Weapons
+- Failed AWP pickups: report to the server manager
+```
+
+`docker exec -i <container> python -m utils.patch_notes send < notes.md` posts
+them, and `check` only builds them. Notes that are already in a channel are skipped,
+so sending twice is safe. Nobody is pinged.
+
+## Server activity graph and admin activity
+
+Both live in one private staff channel, `STAFF_ACTIVITY_CHANNEL_ID`; the bot
+refuses a channel that @everyone can view. Nothing is posted publicly.
+
+Above the graph, a "This week" picture compares the last 7 days with the 7
+before (`utils/week.py`): average and evening players from the hourly totals, the
+busy hours from the raw samples, the share of busy polls with an admin on
+(`admin_cover`) and the server's GameTracker rank, read every hour and kept
+(`gametracker_ranks`). Everything else, such as new players, regulars and one-sided
+maps, comes from `numbers/server-days.json` in `STAFF_REPORTS_DIR`: totals per day
+that a nightly job on the host takes out of the server's logs. They are read every
+hour and kept (`server_days`); without that file those boxes say "Soon".
+
+Under the graph, a picture shows new and returning players per month
+(`player_months`). Thin lines on the graph mark releases (`release_marks`). `utils.patch_notes send` adds
+one for every version it posts. Spans over ten days only show versions ending in `.0`,
+and spans over six months none.
+
+Every poll records the number of human players, without the clients in
+`SPECTATOR_NAMES`, and with an empty value when the server does not answer. Raw samples (`server_activity`) feed the 24-hour view
+and are deleted after `ACTIVITY_HISTORY_DAYS` (default 30). Each sample is also
+added to hourly totals (`server_activity_hourly`), which are kept forever and
+feed every longer view.
+
+The graph is one message with a dropdown under it: 24 hours, 7 days, 1 month,
+3 months, 6 months, 1 year, 3 years and Max (all time). Picking a span redraws
+that same message for everyone in the channel, and the
+`ACTIVITY_REFRESH_SECONDS` refresh (default 600) keeps the chosen span until
+the bot restarts, when it returns to 24 hours. The dropdown keeps working after
+restarts. Each point is an average and a peak over 15 minutes (24 hours) up to
+a week (3 years); a span made entirely of failed polls is marked offline.
+Spans that start before recording began say when recording started.
+`/server-activity` draws any span privately for members with Manage Server.
+
+Admins are players in the live rank table whose AMX Mod X access flags contain
+`ADMIN_FLAG` (default `c`, kick). The rank plugin saves by SteamID and keeps an
+`Online` flag, so no game plugin change is needed. At each poll the bot credits
+the time since the previous poll to every admin who was online at both polls,
+by day in `admin_activity`, and records their name and last-seen time in
+`admin_seen`. Nothing is credited while the server is unreachable, after a
+failed rank query, or across a gap longer than two polls, so a session is
+undercounted by at most one poll interval. Days end at midnight in
+`ACTIVITY_UTC_OFFSET` (default 3, Arabia Standard Time).
+
+The admin table lists every current admin with hours in the last 7 and 30 days
+(recorded by the bot, so these start at zero on first deploy), season hours
+from the rank system's own play time, and when they were last seen.
+`/admin-activity` shows the same table privately to members with Manage Server.
+
+## Event logs, welcomes, and automatic roles
+
+The bot also provides server event logs, welcome messages, and automatic member
+roles. Use Discord's built-in tools for moderation. Settings are read from `.env` on startup; copy the
+server-management section from `.env.example` and restart the Python process after editing.
+For Docker, recreate the container to load changed environment variables; a plain
+`docker compose restart` retains the container's old environment. Deploy code
+and configuration changes together with `docker compose up -d --build --force-recreate bot`.
+Settings and XP from other bots are not imported.
+
+| Setting | Purpose |
+| --- | --- |
+| `SERVER_LOG_CHANNEL_ID` | Private staff channel for server events; blank disables event logging |
+| `MOD_LOG_CHANNEL_ID` | Optional separate channel for ban/unban events; blank uses the server log channel |
+| `STAFF_REPORTS_CHANNEL_ID` | Private staff channel for reports left by jobs on the host (`STAFF_REPORTS_HOST_DIR`); blank disables them |
+| `CALL_REPORTS_CHANNEL_ID` | Private staff channel for `/calladmin` reports from the game, with buttons to close them; blank disables them |
+| `CALL_REPORTS_PING_ROLE_ID` | Role pinged when no admin is in game or a second player reports the same one |
+| `CALL_REPORTS_STAFF_ROLE_IDS` | Comma-separated roles that can use the buttons; blank uses the ping role |
+| `LOG_EXCLUDED_CHANNELS` | Comma-separated channel or category IDs to exclude from message logs, including child threads |
+| `WELCOME_CHANNEL_ID` | Welcome channel; blank disables welcomes |
+| `WELCOME_MESSAGE` | Text with `{mention}`, `{user}`, `{server}`, and `{count}` placeholders; maximum output is 2,000 characters |
+| `AUTO_ROLE_IDS` | Comma-separated roles for new human members; blank disables assignment |
+
+Server logs cover joins/leaves, nickname/member-role/timeout changes,
+message edits/deletions/bulk deletions, bans/unbans, and channel/role creation,
+updates, and deletion. Role-position-only changes are ignored. Member event logs
+use named profile links so departed members remain readable. Log messages never ping members or roles. Both configured
+log channels are excluded from message logging. Content of uncached deleted
+messages, and the previous content of uncached edited messages, is unavailable;
+the bot records the event IDs instead. Bulk deletions produce a count/ID summary.
+These are live event logs, not a message archive or a replay of events missed
+while the bot was offline. External changes do not guess the responsible staff
+member. Ban/unban and timeout events are still logged when staff use Discord's
+built-in moderation tools; the bot does not issue punishments or maintain cases.
+
+Welcomes are plain text and can mention only the joining member. Automatic
+roles skip bots, managed roles, `@everyone`, staff-capability roles, and roles at
+or above the bot. Assignment waits for membership screening to finish. Roles
+are assigned on join or a live screening-completion event, not retroactively
+to existing members. A restart does not backfill joins/screening missed offline.
+
+Enable **Server Members Intent** and **Message Content Intent** in the Discord
+Developer Portal (the bot already requests both). Give the bot View Channel,
+Send Messages, and Embed Links in log channels, plus View Channel and Send
+Messages in the welcome channel. Automatic roles require Manage Roles with
+the bot's highest role above each assigned role. Keep log channels
+restricted to staff because they can contain deleted message content.
+
+When you replace another bot, configure these IDs and verify a welcome, screened
+role assignment, and message edit/delete logging in your server, then disable those modules in the other bot so
+nothing is posted twice. Local tests do not validate live permissions.
+
+Run the offline tests with `python -m unittest discover -s tests`.
+
+If message logs never appear, check `docker compose logs --tail=100 bot` after
+recreating the container. Check that the bot can view the source channel and has
+View Channel, Send Messages, and Embed Links permissions in the log channel.
+Test using a human member's message in a normal channel the bot can view; the
+log channels themselves are excluded. Setting names use plain underscores,
+for example `SERVER_LOG_CHANNEL_ID`, without Markdown backslashes.
+
+Message edit/delete logs show author mentions, channel mentions, and distinct
+code blocks for message content (long content is marked as truncated). Edits
+include a jump-to-message link; deletions link to the channel because the deleted
+message is no longer accessible. Author avatars are shown when cached. Mentions
+in logs do not send notifications.

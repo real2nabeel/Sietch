@@ -72,8 +72,20 @@ class PopulationTests(TestCase):
         self.assertEqual(self.observe(window, 15, 120, last_alert=2920), "alert")
 
 
+COMMUNITY = {
+    "SPECTATOR_BOT_NAMES": {"recorder", "advert bot"}, "SERVER_LABEL": "Main", "JOIN_HINT": "Join from your game console",
+    "CONNECT_ADDRESS": "play.example.com:27015", "WEBSITE_URL": "https://example.com",
+    "DONATE_URL": "https://example.com/donate", "DONATE_NOTE": "Any donation is appreciated.",
+    "LEADERBOARD_URL": "https://example.com/top",
+}
+
+
 class MonitorTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        for name, value in COMMUNITY.items():
+            patcher = patch(f"cogs.server_monitor.{name}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.db = SimpleNamespace(claim_server_alert=AsyncMock(return_value=True),
                                   set_monitor_message=AsyncMock())
         self.bot = SimpleNamespace(db_bot=self.db, user=SimpleNamespace(id=88))
@@ -140,7 +152,7 @@ class MonitorTests(IsolatedAsyncioTestCase):
 
     async def test_old_embed_card_is_edited_into_the_new_one(self):
         message, channel = self.dashboard_channel()
-        with self.online("arabian-servers.com", "commands /skins /sp /stats", "Falcon"):
+        with self.online("recorder", "advert bot", "Falcon"):
             await self.cog.count_spectators()
             await self.cog.update_dashboard(self.ROW, self.INFO, 0)
         message.edit.assert_awaited_once()
@@ -151,14 +163,23 @@ class MonitorTests(IsolatedAsyncioTestCase):
         self.assertTrue(payload["flags"] & (1 << 15))
         self.assertEqual([a["filename"] for a in payload["attachments"]], ["server-status.jpg"])
         title, picture, connect, _, donate, _, updated, buttons = payload["components"][0]["components"]
-        self.assertEqual(title["content"], "## 🎮 DD2 Server")
+        self.assertEqual(title["content"], "## 🎮 Main Server")
         self.assertEqual(picture["items"][0]["media"]["url"], "attachment://server-status.jpg")
         self.assertEqual(picture["items"][0]["description"], "Online, Dust2, 11 of 32 players")
-        self.assertIn("connect cs.arabian-servers.com:27015", connect["content"])
+        self.assertIn("connect play.example.com:27015", connect["content"])
         self.assertIn("Any donation", donate["components"][0]["content"])
-        self.assertEqual(donate["accessory"]["url"], "https://arabian-servers.com/donate?from=discord")
+        self.assertEqual(donate["accessory"]["url"], "https://example.com/donate")
         self.assertRegex(updated["content"], r"^-# Updated <t:\d+:R>$")
-        self.assertEqual([b["url"] for b in buttons["components"]], ["https://arabian-servers.com"])
+        self.assertEqual([b["url"] for b in buttons["components"]], ["https://example.com"])
+
+    async def test_card_leaves_out_links_that_are_not_set(self):
+        self.dashboard_channel()
+        with patch("cogs.server_monitor.DONATE_URL", ""), patch("cogs.server_monitor.WEBSITE_URL", ""), self.online():
+            await self.cog.update_dashboard(self.ROW, self.INFO, 0)
+        card = json.dumps(self.payloads[0]["components"])
+        self.assertIn("connect play.example.com:27015", card)
+        self.assertNotIn("Donate", card)
+        self.assertNotIn("website", card)
 
     async def test_card_is_only_edited_on_changes_or_when_it_gets_old(self):
         message, _ = self.dashboard_channel()
@@ -183,7 +204,7 @@ class MonitorTests(IsolatedAsyncioTestCase):
         with failing:
             await self.cog.count_spectators()
         self.assertEqual(await self.cog.status(self.INFO), ("de_dust2", 11, 32))  # both are expected after a restart
-        with self.online("arabian-servers.com", "Falcon"):
+        with self.online("recorder", "Falcon"):
             await self.cog.count_spectators()
         with failing:
             await self.cog.count_spectators()

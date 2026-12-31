@@ -9,11 +9,14 @@ requires the optional scraping dependencies:
     pip install requests beautifulsoup4 pandas
 """
 
+import os
 import urllib
 
 import requests
 from bs4 import BeautifulSoup
 import pandas as pd
+
+GAME_SERVER = f"{os.getenv('SERVER_IP', '127.0.0.1')}:{os.getenv('SERVER_PORT', '27015')}"
 
 def search_player(player_search_query):
     initial_url = "http://rank.tornadosw.eu/top15.php?"
@@ -29,7 +32,7 @@ def search_player(player_search_query):
         "show": "0",
         "default_weapon": "0",
         "page": "1",
-        "ip_port": "151.80.47.182:27015",
+        "ip_port": GAME_SERVER,
         "type": "0",
         "search": player_search_query,
         "zp": "0",
@@ -66,7 +69,7 @@ def find_player_info(player_id):
         "show": "0",
         "default_weapon": "0",
         "page": "1",
-        "ip_port": "151.80.47.182:27015",
+        "ip_port": GAME_SERVER,
         "type": "0",
         "search": "",
         "zp": "0",
@@ -135,7 +138,7 @@ def get_top_players(page="1"):
         "order": "13",
         "default_order": "13",
         "default_weapon": "0",
-        "ip_port": "151.80.47.182:27015",
+        "ip_port": GAME_SERVER,
         "type": "0",
         "weapon": "0",
         "search": "",

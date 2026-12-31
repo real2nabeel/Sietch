@@ -1,385 +1,158 @@
-<h1 align="center">Arabian Servers CS 1.6 Discord Bot</h1>
+# Sietch
 
-<p align="center">
-  A Discord bot that surfaces live player statistics and leaderboards for the
-  <b>Arabian Counter-Strike 1.6</b> community, serving stats directly from the
-  game's MySQL rank database.
-</p>
+**Real-time analytics and automation platform for game communities.**
 
-<p align="center">
-  <img alt="Python" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
-  <img alt="discord.py" src="https://img.shields.io/badge/discord.py-2.4-5865F2?logo=discord&logoColor=white">
-  <img alt="MySQL" src="https://img.shields.io/badge/MySQL-aiomysql-4479A1?logo=mysql&logoColor=white">
-  <img alt="Async" src="https://img.shields.io/badge/I%2FO-fully%20async-success">
-</p>
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-aiomysql-4479A1?logo=mysql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-video_pipeline-007808?logo=ffmpeg&logoColor=white)
 
----
+Sietch watches a community's game server, turns what happens there into analytics, leaderboards and alerts, and turns
+match recordings into short highlight videos. Members and staff use it through Discord.
 
-## Overview
+In *Dune*, a sietch is the place a desert community calls home.
 
-Arabian Servers has run Counter-Strike 1.6 servers since 2013. This bot gives
-the community instant access to their stats inside Discord. This includes ranks, K/D,
-weapon breakdowns, comparisons between players and leaderboards
-through Discord **slash commands**.
+![Server activity over seven days, with average and peak players and a release marker](docs/images/activity.png)
 
-## Features
+<sub>Drawn by Sietch from made-up data.</sub>
 
-- **slash commands** covering individual stats, weapon analytics, player
-  comparisons and global server metrics.
-- **Fully asynchronous I/O** database access runs on an `aiomysql`
-  connection pool and game-server queries use async A2S, so the event loop is
-  never blocked under load.
-- **Paginated leaderboards** via interactive Discord button components, with
-  page-aware navigation controls.
-- **Fuzzy player resolution** partial names resolve to a single player when
-  unambiguous, or prompt the user to disambiguate.
-- **Live game-server integration** real-time player counts pulled directly
-  from the CS 1.6 server over the A2S protocol.
-- **Modular cog architecture** with centralized error logging to a Discord
-  channel.
+## What it does
 
-## Commands
+- **Live monitoring.** Polls the game server every 30 seconds, keeps one live status card up to date, and tells
+  members who opted in when the server fills up.
+- **Player analytics.** Activity from the last 24 hours to all time, busy hours, new and returning players per month,
+  week-over-week numbers, and lines on the graph for each release.
+- **Leaderboards and stats.** Season scoreboard drawn as an image, player cards, weapon breakdowns and head-to-head
+  comparisons, for the current season and for all time.
+- **Highlight videos.** A nightly job reads match recordings, scores the best moments, renders them as vertical 60 fps
+  clips and, once a reviewer approves, posts them to social media.
+- **Staff tools.** Player reports from inside the game, hours each admin was on, moderation and event logs, and
+  release notes for players and for staff.
+- **Community.** Game accounts linked to members, roles that follow the in-game rank, activity levels and welcomes.
 
-Every ranking command comes in two flavours: the plain command reads the
-**live** ranking, and the `-history` variant reads the
-**historical** ranking.
+<img src="docs/images/leaderboard.png" alt="Season scoreboard with cards for the top three and a table below" width="560">
 
-| Command | Description |
+<sub>Drawn by Sietch from made-up data.</sub>
+
+## How it works
+
+```mermaid
+flowchart LR
+    GS[Game server] -- "status queries, every 30 s" --> APP
+    GDB[(Game rank database)] --> APP
+    APP["Sietch service<br/>async Python"] <--> DB[(Sietch database<br/>samples, hourly totals, state)]
+    APP --> UI[Cards, graphs, alerts, commands]
+    GS -- "match recordings" --> JOB["Nightly video job<br/>parse, score, render"]
+    JOB -- "finished clips" --> APP
+    APP -- "approved clips" --> SOCIAL[Social platforms]
+```
+
+Some of the engineering behind it:
+
+- **Time series that stay small.** Every poll is stored raw and added to hourly totals in the same step. Raw samples
+  are deleted after 30 days, and the hourly totals behind every longer view are kept. Failed polls are stored as gaps,
+  so downtime never looks like an empty server.
+- **Alerts that don't repeat or flap.** An alert needs a sustained player count, re-arms only after the server has
+  emptied again, and has a cooldown. The state is in the database and an alert is reserved there before it is sent, so
+  a restart doesn't send it twice.
+- **A binary replay parser.** [`clips/demo.py`](clips/demo.py) reads GoldSrc demo files frame by frame with the
+  standard library alone, finds the highlights, and writes a copy in which the camera follows one player and that
+  player's own screen effects and sounds are put back.
+- **Rendering without dropped frames.** The game writes the picture frame by frame while sound is recorded in a
+  separate pass. The two are lined up by a short chirp placed in the recording, like a film clapperboard.
+- **Safe to interrupt.** Files are written whole or not at all, finished clips are remembered, a lock stops
+  overlapping runs, and one failed clip or graph doesn't stop the rest.
+- **Never blocks.** Database and network calls are async, and images are drawn in worker threads.
+- **Tested offline.** More than 300 tests run without a game server, a database or a network.
+
+## What it works with
+
+| Part | Works with |
 | --- | --- |
-| `/rankstats <player>` · `/rankstats-history <player>` | Detailed stats card: rank, K/D, headshots, accuracy, C4, top weapons, playtime |
-| `/top [page]` · `/top-history [page]` | Paginated leaderboard with interactive navigation |
-| `/online` | Players currently in the match live from the game server (name, current-match frags, time connected) |
-| `/weaponstats <player>` · `/weaponstats-history <player>` | Per-weapon kill and headshot breakdown |
-| `/compare <p1> <p2>` · `/compare-history <p1> <p2>` | Side-by-side head-to-head comparison |
-| `/topweapon <weapon>` · `/topweapon-history <weapon>` | Top killers with a specific weapon (with autocomplete) |
-| `/serverstats` · `/serverstats-history` | Aggregate metrics across all registered players |
-| `/ip` | Server address and live player count |
-| `/server-activity [period]` | Staff only (Manage Server): graph of players on DD2, from 24 hours to all time, shown only to you |
-| `/admin-activity` | Staff only (Manage Server): hours each admin spent on DD2, shown only to you |
+| Live status, activity history, alerts | Any game server that answers Valve's A2S queries |
+| Player stats, leaderboards, players per month, admin hours | Counter-Strike 1.6, with rank data in the MySQL tables read by [`utils/database.py`](utils/database.py) (`rank_system`, `weapon_kills`) |
+| Account links, rank roles, in-game reports | The same, with a players database written by the game server's own plugins |
+| Highlight videos | Counter-Strike 1.6, with match recordings marked by a companion server plugin that isn't in this repository |
+| Logs, welcomes, roles, activity levels, release notes | Any Discord server |
 
-## Tech Stack
+The rank and players databases have to exist for the service to start, even if you only use the first row. Another game
+needs its own version of the queries in `utils/database.py`; the monitoring, analytics and community parts don't
+depend on the game.
 
-- **Python 3.12**
-- **[discord.py](https://discordpy.readthedocs.io/) 2.4** slash commands, UI components, cogs
-- **[aiomysql](https://aiomysql.readthedocs.io/)** asynchronous MySQL access with connection pooling
-- **[python-a2s](https://github.com/Yepoleb/python-a2s)** Source/GoldSrc server queries
-- **[python-dotenv](https://github.com/theskumar/python-dotenv)** environment-based configuration
+## Getting started
 
-## Architecture
-
-```
-bot.py                 # Entry point lifecycle, cog loading, command sync
-├── cogs/
-│   ├── cs.py           # Stats, leaderboards & server commands
-│   ├── events.py       # Centralized command-error logging
-│   └── server_management.py # Event logs, welcomes, automatic roles
-├── utils/
-│   ├── constants.py    # Environment-driven configuration
-│   ├── database.py     # Async data-access layer (aiomysql pool)
-│   └── utils.py        # Shared helpers
-└── legacy/
-    └── scraper.py      # Original v1 web-scraping data source (inactive)
-```
-
-The bot opens its database pool and loads all cogs in `setup_hook`, then closes
-the pool gracefully on shutdown. The data-access layer (`utils/database.py`)
-fully encapsulates SQL, exposing intent-revealing methods (`get_player_info`,
-`get_top_players`, `get_weapon_breakdown`, …) to the command layer.
-
-## Data Sources
-
-The bot is designed around two independent ways of reading player statistics:
-
-- **MySQL rank database (primary).** Stats are read directly from the game's through a fully asynchronous,
-  connection-pooled data layer (`utils/database.py`). Because it talks to the
-  database directly, it exposes the complete dataset and powers the richer
-  commands such as `/weaponstats`, `/compare`, and `/serverstats`.
-
-- **Web scraping ([`legacy/scraper.py`](legacy/scraper.py)).** A
-  `requests` + `BeautifulSoup` module that parses player stats from the public
-  rank webpage. It serves as an alternative source useful when only the public
-  page is reachable and demonstrates HTML parsing and resilient data
-  extraction. Enabling it requires the optional dependencies noted in
-  `requirements.txt`.
-
-Keeping the data access behind a clear interface lets the bot stay decoupled
-from any single source.
-
-## Getting Started
-
-**Prerequisites:** Python 3.12+, a MySQL database containing the player data, and a Discord bot token.
+You need Docker with Compose v2 (or Python 3.12+), MySQL, and a Discord application with the Server Members and
+Message Content intents turned on.
 
 ```bash
-# 1. Install dependencies (a virtual environment is recommended)
-pip install -r requirements.txt
-
-# 2. Configure your environment
-cp .env.example .env
-#    then edit .env with your Discord token and MySQL credentials
-
-# 3. Run the bot
-python bot.py
-```
-
-### Running with Docker
-
-**Prerequisites:** Docker with Compose v2.
-
-```bash
-# 1. Configure your environment
-cp .env.example .env
-#    then edit .env — note DB_HOST must not be 127.0.0.1 inside a container:
-#    use host.docker.internal for a MySQL on the host machine.
-
-# 2. Build and start
+cp .env.example .env        # then fill it in
 docker compose up -d --build
-
-# 3. Follow the logs
 docker compose logs -f bot
 ```
 
-Rebuild after code changes with `docker compose up -d --build`; stop with
-`docker compose down`.
+Inside a container `127.0.0.1` is the container itself: for a MySQL on the same machine, set
+`DB_HOST=host.docker.internal`. For local development, `docker compose --profile local-db up -d` also starts a MySQL;
+set `DB_HOST=mysql` for it. Sietch creates its own database on startup, and the game's databases are yours to import.
 
-The compose file also ships an **optional MySQL service** for local
-development, disabled by default:
+Without Docker: `pip install -r requirements.txt`, then `python bot.py`.
 
-```bash
-docker compose --profile local-db up -d
-```
+### Make it yours
 
-With it running, set `DB_HOST=mysql` in `.env`. The bot's own schema
-(`DB_NAME_BOT`) is created automatically on startup; the game ranking schemas
-must be imported yourself, for example:
+Everything players see that belongs to one community is a setting. Four are required, and the service names any that
+are missing instead of starting:
 
-```bash
-docker compose exec -T mysql mysql -uroot -p"$DB_PASSWORD" rankTest < ddls.sql
-```
-
-### Configuration
-
-All settings are provided through environment variables (see `.env.example`):
-
-| Variable | Description |
+| Setting | |
 | --- | --- |
-| `DISCORD_TOKEN` | Discord bot token |
-| `LOGGING_CHANNEL_ID` | Channel ID for error logs |
-| `SERVER_IP` / `SERVER_PORT` | CS 1.6 game server address (for live player count) |
-| `DB_HOST` / `DB_PORT` | MySQL host and port |
-| `DB_USER` / `DB_PASSWORD` | MySQL credentials |
-| `DB_BOT_HOST` / `DB_BOT_PORT` / `DB_BOT_USER` / `DB_BOT_PASSWORD` | Optional: the bot schema (`DB_NAME_BOT`) on another MySQL server; unset values fall back to the `DB_*` ones |
-| `DB_NAME` | Rank database name |
+| `DISCORD_TOKEN` | Token of your Discord application |
+| `COMMUNITY_NAME` | Shown on every card and on the videos |
+| `SERVER_IP` | The game server to watch (`SERVER_PORT` defaults to 27015) |
+| `DB_NAME_BOT` | Name of Sietch's own database |
 
-## Server management
+These shape how it looks. A blank link leaves its button or field out:
 
-### Live dashboard and activity alerts
+| Setting | |
+| --- | --- |
+| `COMMUNITY_SINCE`, `GAME_NAME`, `SERVER_LABEL`, `BRAND_COLOR` | Year founded, game name, short server name, card colour |
+| `CONNECT_ADDRESS`, `JOIN_HINT`, `WEBSITE_URL`, `LEADERBOARD_URL` | How players join, and links |
+| `DONATE_URL`, `DONATE_SMALLEST` | Donation link, and the smallest amount to mention |
+| `SPECTATOR_NAMES` | Connected clients that aren't players, left out of every count |
+| `CLIPS_LOGO`, `CLIPS_CAPTION`, `CLIPS_HASHTAGS` | Look and text of the videos |
 
-Set `DASHBOARD_CHANNEL_ID` to a text channel for the live server card. The bot
-creates one message, stores its ID in the bot database, and checks the server every
-60 seconds. The card has a picture with the map and the players online (without the
-recorder and advert bots), the connect command, and website and donation buttons. It is
-edited when something changes, and at least every 10 minutes. Failed queries show an
-unreachable state with no stale map or player count. If the message is deleted, it creates a replacement. The bot pins
-the card when it has Manage Messages; otherwise staff can pin it manually.
+For the status card, a picture named `utils/maps/<map name>.jpg` is used for that map.
 
-Members opt into the alert role through Discord's Channels & Roles menu. Set
-`ACTIVITY_ALERT_ROLE_ID` and `ACTIVITY_ALERT_CHANNEL_ID` as before. The bot no
-longer assigns subscription roles or posts buttons. On upgrade it deletes its
-saved old subscription panel from the currently configured alert/dashboard
-channels and clears the panel ID. If that panel lives in a previous channel,
-staff must remove it manually. Keep the role out of `AUTO_ROLE_IDS`.
+Everything that posts to a channel is off until you set `GUILD_ID` (your Discord server) and that channel's ID. [`.env.example`](.env.example) lists all settings,
+[`docs/operations.md`](docs/operations.md) explains how each part behaves, and [`clips/README.md`](clips/README.md)
+covers the video job. [`examples/arabian-servers`](examples/arabian-servers/community.env) is a complete example, from
+the Counter-Strike 1.6 community that Sietch was built for and runs in.
 
-Set `LEADERBOARD_CHANNEL_ID` to a text channel for the season scoreboard, and
-`SEASON_NAME` to the name in its title. It is one Components V2 message with the
-season's best 15 ranked players: cards for the top three with their Steam
-pictures, a table with MMR, rank, kills and K/D for the rest, and a link to the
-full leaderboard. The order is the website's (skill rating). Every
-`LEADERBOARD_REFRESH_SECONDS` (default 300), the bot checks the data and edits
-that same message only when something on it changed. It recovers the message ID
-after restarts and replaces a deleted message. A scoreboard still in
-`DASHBOARD_CHANNEL_ID` is deleted once the new one is posted.
+## Commands
 
-The bot creates a small `server_leaderboard` table automatically in `DB_NAME_BOT`
-to save that message ID; it does not store ranking snapshots. Rendering runs in
-a worker thread. Query/render/upload failures preserve the previous board and
-are retried at the next interval. The pictures use Rajdhani (`utils/fonts`, SIL
-Open Font License); names in other scripts use DejaVu, which Docker installs, or
-Arial on Windows. The scoreboard channel additionally needs **Attach Files**.
+| | |
+| --- | --- |
+| `/online` `/ip` | Who is playing now, and how to join |
+| `/rankstats` `/weaponstats` `/compare` | One player's stats, weapons, or two players side by side |
+| `/top` `/topweapon` `/serverstats` | Leaderboards and totals |
+| `/link` `/unlink` `/rank` | Connect a game account and show its rank |
+| `/level` `/xptop` | Activity levels |
+| `/server-activity` `/admin-activity` | Staff: activity graph and admin hours |
+| `/clips` `/clips-queue` `/clips-run` `/clips-one` | Staff: highlight videos |
 
-The default alert conditions are:
+The stats commands also have a `-history` version for all seasons together.
 
-- At least **15 reported humans** for **120 seconds** before an alert.
-- After alerting, fewer than **4 humans** for **300 seconds** to re-arm.
-- At least **7,200 seconds (2 hours)** between alerts.
-- Bot counts are subtracted from the total reported by A2S_INFO. Missing or
-  inconsistent counts are unknown and cannot qualify or re-arm an alert.
-- Polls occur every **30 seconds**. Failed queries and long sampling gaps reset
-  the continuous-condition timers. Conditions are checked at sample times.
+## Project layout
 
-The dashboard uses total occupancy, while alerts use humans only. These are
-server-reported counts; plugins that spoof population can make them inaccurate.
-No rules query or extra game plugin is needed.
+```
+bot.py        Entry point: database pools, loading the features, shutdown
+cogs/         Features: stats, monitoring, reports, accounts, clips, levels, logs
+utils/        Data access, analytics, image rendering, publishing, settings
+clips/        The nightly video job, which runs on the host
+examples/     Settings of a real community
+tests/        Offline test suite
+legacy/       The first data source, a scraper that is no longer used
+```
 
-Armed/disarmed state and the last alert time are persisted in `server_monitor`,
-keyed by Discord guild and game-server address. On restart, the two-minute and
-five-minute observation windows start fresh so downtime never counts as proof
-of sustained population. The bot reserves an alert in the database before
-sending it to avoid duplicate pings on restart. If sending fails or the process
-crashes at that point, that cycle may be skipped and the cooldown still applies.
-Run one bot instance. A crash between creating a dashboard/leaderboard message and
-saving its ID can leave an orphan message that staff should remove manually.
-
-The bot needs View Channel, Send Messages, Embed Links, and Read Message History
-in the configured text channels. Manage Roles is no longer needed for activity
-alerts (it is still needed for automatic member/level roles).
-For a non-mentionable alert role, grant **Mention @everyone, @here, and All Roles**
-to the bot in the alert channel only. Each alert explicitly permits mentions of
-only the configured role. Alternatively, a mentionable role works, but other
-members may then be able to ping it too. Dashboard/leaderboard messages never ping.
-
-All thresholds and intervals are configurable in `.env.example`. Blank channel
-IDs disable the corresponding feature. `GUILD_ID` is required and all configured
-channels must belong to that guild. Deploy changes with:
+## Tests
 
 ```bash
-docker compose up -d --build --force-recreate bot
+python -m unittest discover -s tests
 ```
-
-### Patch notes
-
-`utils/patch_notes.py` posts release notes as cards: one for players in
-`PATCH_NOTES_CHANNEL_ID`, and one with the "For admins" section in
-`ADMIN_PATCH_NOTES_CHANNEL_ID`, which must be private. The notes are text:
-
-```
-# v1.41.0
-date: 2026-12-27
-
-## Weapons
-- **AWP:** limit raised from 2 to 3 per team
-
-## For admins
-### Weapons
-- Failed AWP pickups: report to the server manager
-```
-
-`docker exec -i <container> python -m utils.patch_notes send < notes.md` posts
-them, and `check` only builds them. Notes that are already in a channel are skipped,
-so sending twice is safe. Nobody is pinged.
-
-### Server activity graph and admin activity
-
-Both live in one private staff channel, `STAFF_ACTIVITY_CHANNEL_ID`; the bot
-refuses a channel that @everyone can view. Nothing is posted publicly.
-
-Above the graph, a "This week" picture compares the last 7 days with the 7
-before (`utils/week.py`): average and evening players from the hourly totals, the
-busy hours from the raw samples, the share of busy polls with an admin on
-(`admin_cover`) and the server's GameTracker rank, read every hour and kept
-(`gametracker_ranks`). Everything else, such as new players, regulars and one-sided
-maps, comes from `numbers/server-days.json` in `STAFF_REPORTS_DIR`: totals per day
-that a nightly job on the host takes out of the server's logs. They are read every
-hour and kept (`server_days`); without that file those boxes say "Soon".
-
-Under the graph, a picture shows new and returning players per month
-(`player_months`). Thin lines on the graph mark releases (`release_marks`). `utils.patch_notes send` adds
-one for every version it posts. Spans over ten days only show versions ending in `.0`,
-and spans over six months none.
-
-Every poll records the number of human players, without the recorder and the
-advert bot, and with an empty value when the server does not answer. Raw samples (`server_activity`) feed the 24-hour view
-and are deleted after `ACTIVITY_HISTORY_DAYS` (default 30). Each sample is also
-added to hourly totals (`server_activity_hourly`), which are kept forever and
-feed every longer view.
-
-The graph is one message with a dropdown under it: 24 hours, 7 days, 1 month,
-3 months, 6 months, 1 year, 3 years and Max (all time). Picking a span redraws
-that same message for everyone in the channel, and the
-`ACTIVITY_REFRESH_SECONDS` refresh (default 600) keeps the chosen span until
-the bot restarts, when it returns to 24 hours. The dropdown keeps working after
-restarts. Each point is an average and a peak over 15 minutes (24 hours) up to
-a week (3 years); a span made entirely of failed polls is marked offline.
-Spans that start before recording began say when recording started.
-`/server-activity` draws any span privately for members with Manage Server.
-
-Admins are players in the live rank table whose AMX Mod X access flags contain
-`ADMIN_FLAG` (default `c`, kick). The rank plugin saves by SteamID and keeps an
-`Online` flag, so no game plugin change is needed. At each poll the bot credits
-the time since the previous poll to every admin who was online at both polls,
-by day in `admin_activity`, and records their name and last-seen time in
-`admin_seen`. Nothing is credited while the server is unreachable, after a
-failed rank query, or across a gap longer than two polls, so a session is
-undercounted by at most one poll interval. Days end at midnight in
-`ACTIVITY_UTC_OFFSET` (default 3, Arabia Standard Time).
-
-The admin table lists every current admin with hours in the last 7 and 30 days
-(recorded by the bot, so these start at zero on first deploy), season hours
-from the rank system's own play time, and when they were last seen.
-`/admin-activity` shows the same table privately to members with Manage Server.
-
-### Event logs, welcomes, and automatic roles
-
-The bot also provides server event logs, welcome messages, and automatic member
-roles. Use Discord's built-in tools for moderation. Settings are read from `.env` on startup; copy the
-server-management section from `.env.example` and restart the Python process after editing.
-For Docker, recreate the container to load changed environment variables; a plain
-`docker compose restart` retains the container's old environment. Deploy code
-and configuration changes together with `docker compose up -d --build --force-recreate bot`.
-No ProBot settings, messages, or XP are imported automatically.
-
-| Setting | Purpose |
-| --- | --- |
-| `SERVER_LOG_CHANNEL_ID` | Private staff channel for server events; blank disables event logging |
-| `MOD_LOG_CHANNEL_ID` | Optional separate channel for ban/unban events; blank uses the server log channel |
-| `STAFF_REPORTS_CHANNEL_ID` | Private staff channel for reports left by jobs on the host (`STAFF_REPORTS_HOST_DIR`); blank disables them |
-| `CALL_REPORTS_CHANNEL_ID` | Private staff channel for `/calladmin` reports from the game, with buttons to close them; blank disables them |
-| `CALL_REPORTS_PING_ROLE_ID` | Role pinged when no admin is in game or a second player reports the same one |
-| `CALL_REPORTS_STAFF_ROLE_IDS` | Comma-separated roles that can use the buttons; blank uses the ping role |
-| `LOG_EXCLUDED_CHANNELS` | Comma-separated channel or category IDs to exclude from message logs, including child threads |
-| `WELCOME_CHANNEL_ID` | Welcome channel; blank disables welcomes |
-| `WELCOME_MESSAGE` | Text with `{mention}`, `{user}`, `{server}`, and `{count}` placeholders; maximum output is 2,000 characters |
-| `AUTO_ROLE_IDS` | Comma-separated roles for new human members; blank disables assignment |
-
-Server logs cover joins/leaves, nickname/member-role/timeout changes,
-message edits/deletions/bulk deletions, bans/unbans, and channel/role creation,
-updates, and deletion. Role-position-only changes are ignored. Member event logs
-use named profile links so departed members remain readable. Log messages never ping members or roles. Both configured
-log channels are excluded from message logging. Content of uncached deleted
-messages, and the previous content of uncached edited messages, is unavailable;
-the bot records the event IDs instead. Bulk deletions produce a count/ID summary.
-These are live event logs, not a message archive or a replay of events missed
-while the bot was offline. External changes do not guess the responsible staff
-member. Ban/unban and timeout events are still logged when staff use Discord's
-built-in moderation tools; the bot does not issue punishments or maintain cases.
-
-Welcomes are plain text and can mention only the joining member. Automatic
-roles skip bots, managed roles, `@everyone`, staff-capability roles, and roles at
-or above the bot. Assignment waits for membership screening to finish. Roles
-are assigned on join or a live screening-completion event, not retroactively
-to existing members. A restart does not backfill joins/screening missed offline.
-
-Enable **Server Members Intent** and **Message Content Intent** in the Discord
-Developer Portal (the bot already requests both). Give the bot View Channel,
-Send Messages, and Embed Links in log channels, plus View Channel and Send
-Messages in the welcome channel. Automatic roles require Manage Roles with
-the bot's highest role above each assigned role. Keep log channels
-restricted to staff because they can contain deleted message content.
-
-Before removing ProBot, configure these IDs and verify a welcome, screened
-role assignment, and message edit/delete logging in your server. Avoid duplicate welcomes/roles by disabling those ProBot modules
-when the replacements are enabled. Local tests do not validate live permissions.
-
-Run offline tests with `.venv/Scripts/python.exe -m unittest discover -s tests`.
-
-If message logs never appear, check `docker compose logs --tail=100 bot` after
-recreating the container. Check that the bot can view the source channel and has
-View Channel, Send Messages, and Embed Links permissions in the log channel.
-Test using a human member's message in a normal channel the bot can view; the
-log channels themselves are excluded. Setting names use plain underscores,
-for example `SERVER_LOG_CHANNEL_ID`, without Markdown backslashes.
-
-Message edit/delete logs show author mentions, channel mentions, and distinct
-code blocks for message content (long content is marked as truncated). Edits
-include a jump-to-message link; deletions link to the channel because the deleted
-message is no longer accessible. Author avatars are shown when cached. Mentions
-in logs do not send notifications.

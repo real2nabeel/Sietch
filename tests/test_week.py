@@ -171,6 +171,7 @@ class CogTests(IsolatedAsyncioTestCase):
         self.db.get_monitor_message_id.return_value = None
         self.cog = ServerMonitor(SimpleNamespace(db_bot=self.db, db_history=AsyncMock(), db_live=AsyncMock(),
                                                  user=SimpleNamespace(id=88)))
+        self.cog.spectators = 2  # a recorder and an advert bot
 
     async def test_cover_counts_only_busy_polls(self):
         self.cog.bot.db_live.get_admins.return_value = [{"steam_id": "a", "nick": "A", "online": True}]
@@ -234,17 +235,17 @@ class CogTests(IsolatedAsyncioTestCase):
         self.cog.bot.db_live.get_donate_counts.side_effect = RuntimeError("no such table")  # the card comes without it
         with patch("cogs.server_monitor.time.time", return_value=NOW):
             await self.cog.post_activity_graph()
-        self.assertEqual({a["filename"] for a in payloads[0]["attachments"]}, {"dd2-week-1.png", "dd2-week-2.png", "dd2-activity.png",
-                                                                                  "dd2-months.png"})
+        self.assertEqual({a["filename"] for a in payloads[0]["attachments"]}, {"server-week-1.png", "server-week-2.png", "server-activity.png",
+                                                                                  "server-months.png"})
         week, more, graph, _, months = payloads[0]["components"][0]["components"]
-        self.assertEqual(week["items"][0]["media"]["url"], "attachment://dd2-week-1.png")
-        self.assertEqual(more["items"][0]["media"]["url"], "attachment://dd2-week-2.png")
-        self.assertEqual(graph["items"][0]["media"]["url"], "attachment://dd2-activity.png")
-        self.assertEqual(months["items"][0]["media"]["url"], "attachment://dd2-months.png")
+        self.assertEqual(week["items"][0]["media"]["url"], "attachment://server-week-1.png")
+        self.assertEqual(more["items"][0]["media"]["url"], "attachment://server-week-2.png")
+        self.assertEqual(graph["items"][0]["media"]["url"], "attachment://server-activity.png")
+        self.assertEqual(months["items"][0]["media"]["url"], "attachment://server-months.png")
         self.cog.week_cards = []
         self.cog.message_ids.clear()
         self.db.get_hourly_totals.side_effect = RuntimeError("database down")
         with self.assertLogs("cogs.server_monitor", "ERROR"):
             await self.cog.post_activity_graph()
         self.assertEqual([a["filename"] for a in payloads[1]["attachments"]],
-                         ["dd2-activity.png", "dd2-months.png"])
+                         ["server-activity.png", "server-months.png"])

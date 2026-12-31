@@ -11,7 +11,7 @@ REJECT = "❌"
 # Search on YouTube, Instagram and TikTok reads the caption, and only its first line shows under the video, so the
 # first line ("hook") says what happened with a number and the words people search for (CS 1.6, Dust2, clutch, ace).
 # The player is credited further down. Each kind of moment has a few phrasings; a clip always gets the same one
-# (picked from its id), so a retried post keeps its text, and the daily posts don't all read alike.
+# (picked from its id), so a retried post keeps its text, and the daily posts don't all read alike. {M} is the map.
 WEAPON_WORDS = {"ak47": "AK-47", "m4a1": "M4A1", "awp": "AWP", "deagle": "Deagle", "knife": "knife", "usp": "USP",
                 "glock18": "Glock", "scout": "Scout", "famas": "FAMAS", "galil": "Galil", "mp5navy": "MP5",
                 "p90": "P90", "hegrenade": "grenade", "m3": "M3", "xm1014": "XM1014", "aug": "AUG", "sg552": "SG 552",
@@ -19,25 +19,25 @@ WEAPON_WORDS = {"ak47": "AK-47", "m4a1": "M4A1", "awp": "AWP", "deagle": "Deagle
                 "p228": "P228", "tmp": "TMP", "mac10": "MAC-10", "ump45": "UMP45", "m249": "M249"}
 
 HOOKS = {
-    "clutch": ["CS 1.6 | 1v{n} clutch with {k} kills", "1v{n} clutch on Dust2 | CS 1.6",
+    "clutch": ["CS 1.6 | 1v{n} clutch with {k} kills", "1v{n} clutch on {M} | CS 1.6",
                "Last one alive in a 1v{n} | CS 1.6 clutch"],
     "knife": ["{k} knife kills in {s} seconds", "{k} knife kills, {s} seconds | CS 1.6",
               "Knife only: {k} kills in {s} seconds | CS 1.6"],
-    "headshots": ["{k} headshots in {s} seconds | CS 1.6", "{N}, all headshots | CS 1.6 Dust2",
+    "headshots": ["{k} headshots in {s} seconds | CS 1.6", "{N}, all headshots | CS 1.6 {M}",
                   "{k} kills, {k} headshots | CS 1.6"],
     "headshots_weapon": ["{k} {W} headshots in {s} seconds | CS 1.6", "{W} {N}, all headshots | CS 1.6",
                          "{k} {W} headshots in a row | CS 1.6"],
-    "weapon": ["{k} {W} kills in {s} seconds | CS 1.6", "{W} {N} in {s} seconds | CS 1.6 Dust2",
+    "weapon": ["{k} {W} kills in {s} seconds | CS 1.6", "{W} {N} in {s} seconds | CS 1.6 {M}",
                "{N} with the {W} | CS 1.6"],
-    "multikill": ["{N}: {k} kills in {s} seconds | CS 1.6", "{k} kills in {s} seconds on Dust2 | CS 1.6",
-                  "{N} on Dust2 | CS 1.6"],
-    "untimed": ["{k} kills | CS 1.6 Dust2", "{k}K on Dust2 | CS 1.6"],
-    "round": ["{k} kills in one round | CS 1.6", "One round, {k} kills | CS 1.6 Dust2",
-              "{k} kills in a single round on Dust2 | CS 1.6"],
+    "multikill": ["{N}: {k} kills in {s} seconds | CS 1.6", "{k} kills in {s} seconds on {M} | CS 1.6",
+                  "{N} on {M} | CS 1.6"],
+    "untimed": ["{k} kills | CS 1.6 {M}", "{k}K on {M} | CS 1.6"],
+    "round": ["{k} kills in one round | CS 1.6", "One round, {k} kills | CS 1.6 {M}",
+              "{k} kills in a single round on {M} | CS 1.6"],
     "noscope": ["No-scope {W} kill | CS 1.6", "No scope, no problem | CS 1.6 {W}"],
     "double": ["One shot, two kills | CS 1.6 {W}", "Two kills, one bullet | CS 1.6"],
     "air": ["Mid-air kill | CS 1.6", "Killed while flying | CS 1.6"],
-    "single": ["{W} kill | CS 1.6 Dust2"],
+    "single": ["{W} kill | CS 1.6 {M}"],
 }
 QUESTIONS = {
     "clutch": ["Could you clutch this?", "Would you have won this 1v{n}?", "What would you have done here?"],
@@ -59,6 +59,12 @@ def _pick(options, meta, salt=""):
 
 def _seconds(span):
     return f"{span:.1f}".rstrip("0").rstrip(".")
+
+
+def map_name(meta):
+    """The clip's map as people search for it: "de_dust2" and its variants -> "Dust2", "de_inferno" -> "Inferno"."""
+    name = (meta.get("map") or (_main_moment(meta) or {}).get("map") or "").lower()
+    return "Dust2" if "dust2" in name else name.split("_", 1)[-1].replace("_", " ").title()
 
 
 def moment_text(meta):
@@ -94,22 +100,26 @@ def moment_text(meta):
         group, ask, tag = "air", "special", ""
     else:
         group, ask, tag = "single", "special", ("knife" if one == "knife" else "")
-    values = {"k": k, "n": n, "s": _seconds(span), "W": one or "weapon", "N": streak_name(k) or f"{k} kills"}
-    hook = _pick(HOOKS[group], meta).format(**values)
+    values = {"k": k, "n": n, "s": _seconds(span), "W": one or "weapon", "N": streak_name(k) or f"{k} kills",
+              "M": map_name(meta)}
+    hook = _pick(HOOKS[group], meta)
+    if not values["M"]:   # a clip without a map: leave the map out of the sentence
+        hook = hook.replace(" on {M}", "").replace(" {M}", "")
+    hook = hook.format(**values)
     hook = hook[0].upper() + hook[1:]
     question = _pick(QUESTIONS[ask], meta, "q").format(**values)
     return hook, question, TAGS.get(tag, "")
 
 
-def caption(meta, template, server, hashtags):
-    """Post text for a clip. Template fields: {hook}, {question}, {player}, {server}, {hashtags} (the given ones
+def caption(meta, template, server, hashtags, community=""):
+    """Post text for a clip. Template fields: {hook}, {question}, {player}, {community}, {server}, {hashtags} (the given ones
     plus one for the kind of moment), and the older {summary} and {map}. Unknown {fields} are left as they are."""
     hook, question, tag = moment_text(meta)
     tags = hashtags.split()
     if tag and tag.lower() not in (t.lower() for t in tags):
         tags.insert(min(3, len(tags)), tag)
     values = {"player": meta.get("player", ""), "summary": meta.get("summary", ""), "map": meta.get("map", ""),
-              "server": server, "hashtags": " ".join(tags), "hook": hook, "question": question}
+              "server": server, "community": community, "hashtags": " ".join(tags), "hook": hook, "question": question}
 
     class Keep(dict):
         def __missing__(self, key):

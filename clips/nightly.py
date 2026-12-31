@@ -5,7 +5,7 @@
 3. Record each one with sound (clips.render) and make the two video files (clips.compose).
 4. Write CLIPS_OUT/<key>/{hq.mp4, discord.mp4, meta.json}. The bot picks those up and posts them for review.
 
-Cron makes the 20 best new clips every day at 04:00 (Palestine time, the machine's clock). Extra runs come from
+Cron makes the 20 best new clips every day at 04:00 (the machine's clock). Extra runs come from
 Discord: /clips-run (cogs/clips.py) writes CONTROL/request.json, and cron runs
 `python3 -m clips.nightly --if-requested` every minute, which does nothing unless that file exists. The result goes
 to CONTROL/status.json, which the bot reports in the review channel. A lock stops overlapping runs, finished
@@ -27,15 +27,16 @@ import os
 import sys
 import time
 
-from clips import compose, demo, render, select
+from clips import compose, demo, render, select, settings
+from clips.settings import read_env
 
 HOME = os.path.expanduser("~/clips")
 WORK = os.environ.get("CLIPS_WORK", os.path.join(HOME, "work"))
 OUT = os.environ.get("CLIPS_OUT", os.path.join(HOME, "out"))
 FTP_ENV = os.environ.get("CLIPS_FTP_ENV", os.path.join(HOME, "ftp.env"))
 CONTROL = os.environ.get("CLIPS_CONTROL", os.path.join(HOME, "control"))   # shared with the bot (read-write)
-REMOTE_DEMOS = "servers/hlds/cstrike"
-REMOTE_LISTS = "servers/hlds/cstrike/addons/amxmodx/logs"
+REMOTE_DEMOS = os.environ.get("CLIPS_REMOTE_DIR", "servers/hlds/cstrike")   # the game folder on the server's FTP
+REMOTE_LISTS = f"{REMOTE_DEMOS}/addons/amxmodx/logs"
 PER_RUN = int(os.environ.get("CLIPS_PER_NIGHT", "8"))
 MIN_SCORE = int(os.environ.get("CLIPS_MIN_SCORE", "30"))
 KEEP_DAYS = int(os.environ.get("CLIPS_KEEP_DAYS", "4"))
@@ -44,16 +45,6 @@ SETTLED_SECONDS = 600    # a demo not written to for this long is finished (HLTV
 
 def say(msg):
     print(f"{dt.datetime.now():%H:%M:%S} {msg}", flush=True)
-
-
-def read_env(path):
-    cfg = {}
-    for line in open(path, encoding="utf8"):
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            cfg[k.strip()] = v.strip().strip('"').strip("'")
-    return cfg
 
 
 def ftp_connect():
@@ -360,6 +351,8 @@ def write_queue(demos):
 
 def run(a):
     """One run. Returns {"state": done|nothing|busy, "made": n, "failed": n, "error": ""}."""
+    if not settings.COMMUNITY_NAME:   # it is drawn on every clip
+        raise RuntimeError("COMMUNITY_NAME is not set in .env")
     done_path = os.path.join(WORK, "done.json")
     done = json.load(open(done_path)) if os.path.exists(done_path) else {}
 
