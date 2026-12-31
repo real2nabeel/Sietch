@@ -150,6 +150,14 @@ class CommandTests(IsolatedAsyncioTestCase):
         self.assertIn(r"Test\_Player is good with AK47.", text)
         self.assertIn("No bans on record.", text)
 
+    async def test_lookups_pass_single_values(self):
+        await self.cog.bans(["STEAM_0:1:5", "VALVE_0:1:5"])
+        await self.cog.reports("ACCOUNT:1", [])
+        for call in (self.players.fetch_all.await_args, self.players.fetch_one.await_args):
+            query, args = call.args
+            self.assertEqual(query.count("%s"), len(args))
+            self.assertTrue(all(isinstance(a, str) for a in args))
+
     async def test_plain_numbers_when_gemini_fails(self):
         self.gemini.side_effect = s.SummaryError("the free Gemini limit is used up for now")
         i = self.interaction()
