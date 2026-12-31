@@ -56,6 +56,7 @@ Every ranking command comes in two flavours: the plain command reads the
 | `/ip` | Server address and live player count |
 | `/server-activity [period]` | Staff only (Manage Server): graph of players on DD2, from 24 hours to all time, shown only to you |
 | `/admin-activity` | Staff only (Manage Server): hours each admin spent on DD2, shown only to you |
+| `/summarize <player>` | One configured user only: a short AI-written summary of a player |
 
 ## Tech Stack
 
