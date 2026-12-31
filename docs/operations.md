@@ -98,6 +98,26 @@ date: 2026-12-27
 them, and `check` only builds them. Notes that are already in a channel are skipped,
 so sending twice is safe. Nobody is pinged.
 
+## AI player summaries
+
+`/summarize <player>` answers with one short paragraph about a player: how much and how recently they play, how good
+they are next to the server average, their most used weapons, and this season next to their all-time numbers. A second
+line says how often they were banned and reported.
+
+Set `GEMINI_API_KEY` and `SUMMARY_USER_ID` to turn it on; with either one blank the command doesn't exist. Only the
+member with that Discord user ID can use it, and only they see the answer. `GEMINI_MODEL` picks another Gemini model.
+
+What is sent to Google and what isn't:
+
+- Sent: the player's statistics, how many days ago they were first and last seen, their rank, and the server averages.
+- Not sent: names, game and Steam IDs, IP addresses, weapon names, ban reasons and reports. The model writes `PLAYER`
+  and `WEAPON_A`, and the bot puts the real names in.
+- The line about bans and reports is written by the bot. If the bans can't be read it says so, and never claims a clean
+  record.
+
+The answer is the plain numbers, with the reason under them, when Gemini can't be reached within 30 seconds, is over
+its limit, gives no complete answer, or names a weapon that wasn't in the facts.
+
 ## Server activity graph and admin activity
 
 Both live in one private staff channel, `STAFF_ACTIVITY_CHANNEL_ID`; the bot
