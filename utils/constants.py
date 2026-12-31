@@ -173,6 +173,12 @@ CALL_REPORTS_POLL_SECONDS = max(2, _int_env("CALL_REPORTS_POLL_SECONDS", 5))
 DB_NAME_BANS = os.getenv("DB_NAME_BANS", "bans")
 DB_NAME_WEBSITE = os.getenv("DB_NAME_WEBSITE", "news")  # the donate page's visit counts are read from here
 
+# --- Player summaries (cogs/summary.py) ------------------------------------- #
+# /summarize, written by Gemini. Only this Discord user can use it. Either one blank: the command is off.
+SUMMARY_USER_ID = _int_env("SUMMARY_USER_ID")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
+
 # --- Highlight clips (cogs/clips.py) ---------------------------------------- #
 # The host-side job (clips/nightly.py) writes finished clips into CLIPS_DIR (mounted into the container); each
 # is posted to CLIPS_REVIEW_CHANNEL_ID. A 👍 from a member with one of CLIPS_APPROVER_ROLE_IDS (or Administrator)
