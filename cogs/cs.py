@@ -6,12 +6,16 @@ from discord.ui import View, button
 
 from utils.avatars import avatar_url
 from utils.embeds import make_embed, BRAND_COLOR
-from utils.constants import DONATE_LINK, SERVER_ADDRESS, SPECTATOR_BOT_NAMES
+from utils.constants import (
+    COMMUNITY_NAME, COMMUNITY_SINCE, DONATE_LINK, GAME_NAME, SERVER_ADDRESS, SPECTATOR_BOT_NAMES, WEBSITE_URL, link_label,
+)
 from utils.database import (
     SEARCH_LIMIT, TOP_PAGE_SIZE, WEAPON_COLUMNS, WEAPON_LOOKUP, format_played_time,
 )
 
-ARABIAN_COLOR = BRAND_COLOR
+def _add_donate_field(embed):
+    if DONATE_LINK:
+        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
 
 
 def _valid_url(url):
@@ -113,10 +117,10 @@ class CsLogic(commands.Cog):
             return
 
         online = p["Online"]
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title=f"{p['Name']} — Player stats",
             description=f"**{label} ranking** · " + ("🟢 Online now" if online else "⚫ Offline"),
-            color=discord.Color.green() if online else ARABIAN_COLOR,
+            color=discord.Color.green() if online else BRAND_COLOR,
             url=p["Profile"] if _valid_url(p["Profile"]) else None,
         )
         avatar = avatar_url(p["Avatar"])
@@ -160,7 +164,7 @@ class CsLogic(commands.Cog):
         title = "🔎 Multiple players matched"
         if query:
             title += f" “{query}”"
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title=title,
             description="Re-run the command and pick one of these from the suggestions:",
             color=discord.Color.red(),
@@ -199,20 +203,21 @@ class CsLogic(commands.Cog):
     # ------------------------------------------------------------------ #
     # /ip
     # ------------------------------------------------------------------ #
-    @app_commands.command(name="ip", description="Returns an Embed of the Arabian IP")
+    @app_commands.command(name="ip", description="Server address and live player count")
     async def ip(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        embed = make_embed(section="CS 1.6",
-            title="Welcome to Arabian Servers!",
+        embed = make_embed(section=GAME_NAME,
+            title=f"Welcome to {COMMUNITY_NAME}!",
             description="Have fun and enjoy your stay! 🎮",
-            color=ARABIAN_COLOR,
-            url="https://arabian-servers.com",
+            color=BRAND_COLOR,
+            url=WEBSITE_URL or None,
         )
         if interaction.guild and interaction.guild.icon:
             embed.set_thumbnail(url=interaction.guild.icon.url)
 
         embed.add_field(name="🔥 Server IP", value=f"`{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}`", inline=True)
-        embed.add_field(name="📅 Running Since", value="2013", inline=True)
+        if COMMUNITY_SINCE:
+            embed.add_field(name="📅 Running Since", value=COMMUNITY_SINCE, inline=True)
 
         try:
             info = await a2s.ainfo(SERVER_ADDRESS)
@@ -221,11 +226,11 @@ class CsLogic(commands.Cog):
         except Exception:
             embed.add_field(name="🎯 Current Players", value="Server unreachable", inline=True)
 
-        embed.add_field(name="🌍 Website",
-                        value="[arabian-servers.com](https://arabian-servers.com)", inline=False)
-        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
+        if WEBSITE_URL:
+            embed.add_field(name="🌍 Website", value=f"[{link_label(WEBSITE_URL)}]({WEBSITE_URL})", inline=False)
+        _add_donate_field(embed)
 
-        embed.set_footer(text="Arabian Servers • Playing since 2013")
+        embed.set_footer(text=COMMUNITY_NAME + (f" • Playing since {COMMUNITY_SINCE}" if COMMUNITY_SINCE else ""))
         await interaction.followup.send(embed=embed)
 
     # ------------------------------------------------------------------ #
@@ -250,10 +255,10 @@ class CsLogic(commands.Cog):
     async def build_top_embed(self, page: int, db, label):
         players, total = await db.get_top_players(page)
         max_page = max(1, -(-total // TOP_PAGE_SIZE))
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title=f"🏆 {label} Leaderboard — Top Players",
             description=self._leaderboard_table(players),
-            color=ARABIAN_COLOR,
+            color=BRAND_COLOR,
         )
         embed.set_footer(text=f"Page {page} / {max_page}  ·  {total:,} players")
         return embed, total
@@ -297,12 +302,12 @@ class CsLogic(commands.Cog):
         players.sort(key=lambda p: p.score, reverse=True)
 
         if not players:
-            embed = make_embed(section="CS 1.6",
+            embed = make_embed(section=GAME_NAME,
                 title="🟢 Online Players",
                 description="No players are in the server right now.",
-                color=ARABIAN_COLOR,
+                color=BRAND_COLOR,
             )
-            embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
+            _add_donate_field(embed)
             await interaction.followup.send(embed=embed)
             return
 
@@ -312,12 +317,12 @@ class CsLogic(commands.Cog):
             table += "{:<8}{:<8}{}\n".format(
                 int(p.score), _format_session(p.duration), _short_name(p.name))
 
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title="🟢 Online Players",
             description=f"```\n{table}```",
             color=discord.Color.green(),
         )
-        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
+        _add_donate_field(embed)
         embed.set_footer(text=f"{len(players)} player(s) in the current match")
         await interaction.followup.send(embed=embed)
 
@@ -369,10 +374,10 @@ class CsLogic(commands.Cog):
         if not data["weapons"]:
             table += "No kills recorded.\n"
 
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title=f"🔫 {data['Name']} — {label} Weapon Breakdown",
             description=f"```\n{table}```",
-            color=ARABIAN_COLOR,
+            color=BRAND_COLOR,
         )
         await interaction.followup.send(embed=embed)
 
@@ -432,7 +437,7 @@ class CsLogic(commands.Cog):
 
         # Highlight who leads on XP in the title.
         leader = data_one if data_one["XP"] >= data_two["XP"] else data_two
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title=f"⚔️ {data_one['Name']}  vs  {data_two['Name']}  ·  {label}",
             description=f"👑 Higher XP: **{leader['Name']}**",
             color=discord.Color.purple(),
@@ -473,10 +478,10 @@ class CsLogic(commands.Cog):
         for i, r in enumerate(rows, start=1):
             table += "{:<4}{:<9}{}\n".format(i, r["kills"], _short_name(r["Nick"]))
 
-        embed = make_embed(section="CS 1.6",
+        embed = make_embed(section=GAME_NAME,
             title=f"🔝 Top {column} Killers · {label}",
             description=f"```\n{table}```",
-            color=ARABIAN_COLOR,
+            color=BRAND_COLOR,
         )
         await interaction.followup.send(embed=embed)
 
@@ -515,7 +520,7 @@ class CsLogic(commands.Cog):
         deaths = s["deaths"] or 0
         kd = round(kills / deaths, 2) if deaths else float(kills)
 
-        embed = make_embed(section="CS 1.6", title=f"📊 Arabian Servers — {label} Global Stats", color=discord.Color.gold())
+        embed = make_embed(section=GAME_NAME, title=f"📊 {COMMUNITY_NAME} — {label} Global Stats", color=discord.Color.gold())
         if interaction.guild and interaction.guild.icon:
             embed.set_thumbnail(url=interaction.guild.icon.url)
 

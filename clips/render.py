@@ -47,7 +47,7 @@ DISPLAY = os.environ.get("CLIPS_DISPLAY", ":98")
 SINK = os.environ.get("CLIPS_SINK", "clips")
 VOLUME = os.environ.get("CLIPS_VOLUME", "0.5")
 # Picture brightness, as in the game's video options. CS builds a map's lighting when it loads, so these are set
-# before playdemo. Defaults are Nabeel's own settings (about 90% on the sliders); the game's own are 0 and 2.2,
+# before playdemo. The defaults are a player's usual settings (about 90% on the sliders); the game's own are 0 and 2.2,
 # which made clips darker than the game looks to players.
 BRIGHTNESS = os.environ.get("CLIPS_BRIGHTNESS", "1.77")
 GAMMA = os.environ.get("CLIPS_GAMMA", "2.76")
@@ -78,7 +78,7 @@ MOVIE_STALL = 15.0     # seconds without a new frame: the movie has ended (or CS
 # `crosshair 0` doesn't reach the crosshair drawn while spectating (tested), but it is drawn additively
 # (cl_crosshair_translucent 1), so a black one is invisible.
 SNIPERS = ("awp", "scout", "g3sg1", "sg550")
-CROSSHAIR_COLOR = os.environ.get("CLIPS_CROSSHAIR_COLOR", "50 250 50")   # Nabeel's own colour
+CROSSHAIR_COLOR = os.environ.get("CLIPS_CROSSHAIR_COLOR", "50 250 50")   # green
 CROSSHAIR_OFF = 'cl_crosshair_color "0 0 0"'
 CROSSHAIR_ON = f'cl_crosshair_color "{CROSSHAIR_COLOR}"'
 # Demos from before the plugin named weapons are read from the player's weapon animations instead. Shots animate on

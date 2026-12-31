@@ -4,12 +4,12 @@ import discord
 from discord.ext import commands
 
 from utils.constants import (
-    TOKEN, GUILD_ID, DB_CONFIG_LIVE, DB_CONFIG_HISTORY, DB_CONFIG_BOT, DB_CONFIG_PLAYERS,
+    TOKEN, GUILD_ID, DB_CONFIG_LIVE, DB_CONFIG_HISTORY, DB_CONFIG_BOT, DB_CONFIG_PLAYERS, missing_settings,
 )
 from utils.database import SEASON_RANK_KEYS, Database
 
 
-class ArabianBot(commands.Bot):
+class CommunityBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = True
@@ -71,11 +71,10 @@ class ArabianBot(commands.Bot):
 
 
 def main():
-    if not TOKEN:
-        raise RuntimeError(
-            "DISCORD_TOKEN is not set. Copy .env.example to .env and fill it in."
-        )
-    bot = ArabianBot()
+    missing = missing_settings()
+    if missing:
+        raise RuntimeError(f"Not set: {', '.join(missing)}. Copy .env.example to .env and fill them in.")
+    bot = CommunityBot()
     bot.run(TOKEN)
 
 

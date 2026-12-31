@@ -53,6 +53,18 @@ class TestMomentText(unittest.TestCase):
         self.assertIn("No-scope AWP kill | CS 1.6", self.hooks(type="special", kills=1, weapons="awp", extra="noscope"))
         self.assertIn("Quad kill: 4 kills in 7.9 seconds | CS 1.6", self.hooks(weapons="ak47 ak47 deagle m4a1"))
 
+    def test_the_clips_own_map_is_named(self):
+        def hook(map_name, key):
+            return clips.moment_text({**clip(key, type="clutch", enemies=4, kills=4, weapons=""), "map": map_name})[0]
+        hooks = {hook("de_inferno", f"k{i}") for i in range(60)}
+        self.assertIn("1v4 clutch on Inferno | CS 1.6", hooks)
+        self.assertFalse([h for h in hooks if "Dust2" in h])
+        self.assertIn("1v4 clutch on Dust2 | CS 1.6", {hook("de_dust2_winter16", f"k{i}") for i in range(60)})
+        self.assertIn("1v4 clutch | CS 1.6", {hook("", f"k{i}") for i in range(60)})   # no map known
+
+    def test_caption_names_the_community(self):
+        self.assertEqual(clips.caption(clip(), "{player} on {community}", "", "", "Example"), "Melo on Example")
+
     def test_round(self):
         self.assertEqual(self.hooks(type="round", kills=8, weapons="ak47 " * 8),
                          {"8 kills in one round | CS 1.6", "One round, 8 kills | CS 1.6 Dust2",

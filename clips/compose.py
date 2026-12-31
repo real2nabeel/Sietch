@@ -14,10 +14,12 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from clips import brighten, combo
 from clips.select import streak_name
+from clips.settings import COMMUNITY_NAME, COMMUNITY_SINCE, LOGO
 
 HL = os.path.join(os.path.expanduser(os.environ.get("CLIPS_HL_DIR", "~/.steam/debian-installation/steamapps/common/Half-Life")), "cstrike")
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host", "logo.png")
+# Stands in for the logo when there is none, so the input numbers stay the same.
+NO_LOGO = ["-f", "lavfi", "-i", "color=black@0.0:s=2x2:d=1,format=rgba"]
 T_COLOR, CT_COLOR, ICON_COLOR = (255, 80, 80), (153, 204, 255), (255, 150, 30)
 FEED_TIME, MAX_ROWS = 6.0, 4          # CS shows a kill for 6 seconds, 4 at most
 ICON_SCALE, FONT_SIZE, ROW_GAP = 2, 30, 8
@@ -324,17 +326,15 @@ def _shadowed(d, xy, text, font, fill):
     d.text(xy, text, font=font, fill=fill)
 
 
-# Display names for maps whose file name doesn't read well after the prefix is dropped.
-MAP_NAMES = {"de_dust2_winter16_arabian": "WINTER DUST2"}
+def map_line(map_name, since=COMMUNITY_SINCE):
+    """The line under the community's name: the clip's map ("de_dust2" -> "DUST2") and the year it started."""
+    name = (map_name or "").split("_", 1)[-1].upper()
+    if name.startswith("DUST2") and "WINTER" in name:
+        name = "WINTER DUST2"
+    return " · ".join(part for part in (name, f"SINCE {since}" if since else "") if part)
 
 
-def map_line(map_name):
-    """The line under the server name: the clip's map ("de_dust2" -> "DUST2") and the server's age."""
-    name = MAP_NAMES.get((map_name or "").lower()) or (map_name or "").split("_", 1)[-1].upper()
-    return f"{name} · SINCE 2013" if name else "SINCE 2013"
-
-
-def band_image(parts, details, game_top, logo=LOGO, map_name="de_dust2"):
+def band_image(parts, details, game_top, logo=LOGO, map_name="de_dust2", community=COMMUNITY_NAME):
     """The band above the gameplay (1080 x ``game_top``): a soft dark shade, the logo and server line (with the
     clip's map), the headline and the details line."""
     img = Image.new("RGBA", (1080, game_top), (0, 0, 0, 0))
@@ -343,6 +343,7 @@ def band_image(parts, details, game_top, logo=LOGO, map_name="de_dust2"):
     shade = shade.filter(ImageFilter.GaussianBlur(30))
     img.paste(Image.new("RGBA", img.size, (0, 0, 0, 255)), mask=shade)
     d = ImageDraw.Draw(img)
+    community = community.upper()
     # The server is the big line (the logo and its name), the play a smaller one under it.
     text_x = BAND_X
     if logo and os.path.exists(logo):
@@ -350,8 +351,8 @@ def band_image(parts, details, game_top, logo=LOGO, map_name="de_dust2"):
         lg.thumbnail((LOGO_SIZE, LOGO_SIZE), Image.LANCZOS)
         img.alpha_composite(lg, (BAND_X, BAND_TOP))
         text_x = BAND_X + LOGO_SIZE + 22
-    name = _fit(d, [("ARABIAN SERVERS", False)], BAND_FONT, 92, 1080 - BAND_X - text_x)
-    _shadowed(d, (text_x, BAND_TOP - 8), "ARABIAN SERVERS", name, BAND_WHITE)
+    name = _fit(d, [(community, False)], BAND_FONT, 92, 1080 - BAND_X - text_x)
+    _shadowed(d, (text_x, BAND_TOP - 8), community, name, BAND_WHITE)
     d.text((text_x + 2, BAND_TOP + 86), map_line(map_name), font=_font(TEXT_FONT, 26), fill=SAND)
     play = _fit(d, parts, BAND_FONT, 60, 1080 - 2 * BAND_X - COUNTER_W)
     x = BAND_X
@@ -413,7 +414,7 @@ def compose(raw, kills, start, out_dir, featured=0, offset=KILL_FEED_DELAY, sync
     tmp = tempfile.mkdtemp(prefix="clip-")
     try:
         states = feed_states(kills, start, length, offset, featured, tmp, sync)
-        inputs = ["-i", raw, "-i", LOGO]
+        inputs = ["-i", raw, *(["-i", LOGO] if LOGO and os.path.exists(LOGO) else NO_LOGO)]
         for _, _, p in states:
             inputs += ["-i", p]
         crop, game_w, _, game_top = framing(bar_hidden)

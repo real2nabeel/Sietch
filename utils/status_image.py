@@ -1,6 +1,7 @@
 """The picture on the live server card: the map, the player count and a bar of taken slots."""
 from io import BytesIO
 from pathlib import Path
+import re
 
 from PIL import Image, ImageDraw
 
@@ -21,11 +22,18 @@ def map_title(map_name):
     return clean_name(name.split("_", 1)[-1].replace("_", " ")).title()
 
 
-def _backdrop(title, online):
+def map_picture(map_name):
+    """The map's own picture (utils/maps/<map name>.jpg) when there is one, otherwise a Dust2 one."""
+    name = (map_name or "").lower()
+    if re.fullmatch(r"[a-z0-9_-]+", name) and (MAPS / f"{name}.jpg").is_file():
+        return MAPS / f"{name}.jpg"
+    return MAPS / ("winter-dust2.jpg" if map_title(name) == "Winter Dust2" else "dust2.jpg")
+
+
+def _backdrop(map_name, title, online):
     """The map's screenshot, darkened from the left and the bottom so the text stays readable."""
     size = (WIDTH * SCALE, HEIGHT * SCALE)
-    filename = "winter-dust2.jpg" if title == "Winter Dust2" else "dust2.jpg"
-    with Image.open(MAPS / filename) as picture:
+    with Image.open(map_picture(map_name)) as picture:
         picture = picture.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     if not online:
         picture = picture.convert("L").convert("RGB")
@@ -42,7 +50,7 @@ def render_status(map_name, players, slots):
     online = players is not None
     title = map_title(map_name) if online else ""
     canvas = _Canvas(HEIGHT)
-    canvas.image.paste(_backdrop(title, online))
+    canvas.image.paste(_backdrop(map_name if online else "", title, online))
     colour = ONLINE if online else OFFLINE
     label, face = "ONLINE" if online else "OFFLINE", board_font(26)
     width = canvas.draw.textlength(label, font=face) / SCALE

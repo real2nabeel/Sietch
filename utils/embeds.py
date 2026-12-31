@@ -1,7 +1,9 @@
 """Shared presentation for community, game, and staff cards."""
 import discord
 
-BRAND_COLOR = discord.Colour.from_rgb(230, 145, 30)
+from utils.constants import BRAND_COLOR_HEX, COMMUNITY_NAME
+
+BRAND_COLOR = discord.Colour.from_str(BRAND_COLOR_HEX)
 
 
 def make_embed(*, section="Community", **kwargs):
@@ -10,7 +12,7 @@ def make_embed(*, section="Community", **kwargs):
     if kwargs.get("title"):
         kwargs["title"] = kwargs["title"][:256]
     embed = discord.Embed(**kwargs)
-    embed.set_author(name=f"Arabian Servers • {section}")
+    embed.set_author(name=f"{COMMUNITY_NAME} • {section}")
     return embed
 
 

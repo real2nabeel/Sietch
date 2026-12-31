@@ -2,7 +2,7 @@
 
 Kept separate from any Discord or database code so the curve can be reasoned
 about and tested in isolation. The system is deliberately independent of the
-in-game CS 1.6 rank/XP (see utils/database.py) — this is Discord-activity XP.
+in-game rank/XP (see utils/database.py) — this is Discord-activity XP.
 
 Levels are defined by an explicit XP threshold table (CS:GO rank tiers) rather
 than a formula, so "level N" maps one-to-one onto the in-server rank roles:

@@ -192,10 +192,12 @@ class TestHeadline(unittest.TestCase):
         self.assertEqual(self.text(low, moment())[0], "QUAD KILL · KNIFE")
 
     def test_map_line(self):
-        self.assertEqual(compose.map_line("de_dust2"), "DUST2 · SINCE 2013")
-        self.assertEqual(compose.map_line("de_inferno"), "INFERNO · SINCE 2013")
-        self.assertEqual(compose.map_line("de_dust2_winter16_arabian"), "WINTER DUST2 · SINCE 2013")
-        self.assertEqual(compose.map_line(""), "SINCE 2013")
+        self.assertEqual(compose.map_line("de_dust2", "2013"), "DUST2 · SINCE 2013")
+        self.assertEqual(compose.map_line("de_inferno", "2013"), "INFERNO · SINCE 2013")
+        self.assertEqual(compose.map_line("de_dust2_winter16", "2013"), "WINTER DUST2 · SINCE 2013")
+        self.assertEqual(compose.map_line("", "2013"), "SINCE 2013")
+        self.assertEqual(compose.map_line("de_dust2", ""), "DUST2")
+        self.assertEqual(compose.map_line("", ""), "")
 
 
 class TestBand(unittest.TestCase):

@@ -5,6 +5,7 @@ should ever be committed to the repository.
 """
 
 import os
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -16,6 +17,46 @@ def _int_env(name, default=0):
     value = os.getenv(name, "")
     return int(value) if value.strip() else default
 
+
+def _text_env(name, default=""):
+    """Read a text env var; blank means the default."""
+    return os.getenv(name, "").strip() or default
+
+
+# Settings with no safe default: the bot refuses to start without them (bot.py). The monitoring history is stored
+# under the server's address and the bot's own state in DB_NAME_BOT, so a silent default would start both from zero.
+REQUIRED = ("DISCORD_TOKEN", "COMMUNITY_NAME", "SERVER_IP", "DB_NAME_BOT")
+
+
+def missing_settings():
+    return [name for name in REQUIRED if not _text_env(name)]
+
+
+# --- The community -------------------------------------------------------- #
+# Everything players see that belongs to one community. Blank optional values leave that line, button or field out.
+# examples/arabian-servers/community.env is a complete real example.
+COMMUNITY_NAME = _text_env("COMMUNITY_NAME", "Game Community")
+COMMUNITY_SINCE = _text_env("COMMUNITY_SINCE")              # the year it started
+GAME_NAME = _text_env("GAME_NAME", "CS 1.6")                # shown on the stats cards
+SERVER_LABEL = _text_env("SERVER_LABEL", COMMUNITY_NAME)    # short name of the monitored server ("<label> Server")
+BRAND_COLOR_HEX = _text_env("BRAND_COLOR", "#E6911E")
+WEBSITE_URL = _text_env("WEBSITE_URL")
+JOIN_HINT = _text_env("JOIN_HINT", "Join from your game console")
+DONATE_URL = _text_env("DONATE_URL")
+DONATE_SMALLEST = _text_env("DONATE_SMALLEST")              # e.g. "€1": "Any amount helps ..., even €1."
+
+
+def link_label(url):
+    """"https://www.example.com/donate?from=x" -> "example.com/donate"."""
+    parts = urlsplit(url)
+    return (parts.netloc.removeprefix("www.") + parts.path).rstrip("/")
+
+
+_EVEN = f", even {DONATE_SMALLEST}" if DONATE_SMALLEST else ""
+# Shown on the /ip and /online cards, and next to the live card's Donate button.
+DONATE_LINK = f"Any amount helps keep it online{_EVEN}.\n[{link_label(DONATE_URL)}]({DONATE_URL})" if DONATE_URL else ""
+DONATE_NOTE = f"Any donation is appreciated{_EVEN}."
+
 # --- Discord -------------------------------------------------------------- #
 TOKEN = os.getenv("DISCORD_TOKEN")
 LOGGING_CHANNEL_ID = _int_env("LOGGING_CHANNEL_ID")
@@ -24,22 +65,14 @@ LOGGING_CHANNEL_ID = _int_env("LOGGING_CHANNEL_ID")
 # synced only to this guild, and the bot leaves any other server it joins.
 GUILD_ID = _int_env("GUILD_ID")
 
-# --- CS 1.6 game server (used by a2s for the /ip player count) ------------ #
-SERVER_ADDRESS = (
-    os.getenv("SERVER_IP", "151.80.47.182"),
-    int(os.getenv("SERVER_PORT", "27015")),
-)
+# --- Game server (any server that answers Valve's A2S queries) ------------ #
+SERVER_ADDRESS = (_text_env("SERVER_IP", "127.0.0.1"), _int_env("SERVER_PORT", 27015))
+# What players type to join; the bot itself asks SERVER_ADDRESS.
+CONNECT_ADDRESS = _text_env("CONNECT_ADDRESS", f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}")
 
-# Spectators that are always connected and aren't players: the HLTV that records
-# clips and the advert bot. /online leaves them out.
-SPECTATOR_BOT_NAMES = {"arabian-servers.com", "commands /skins /sp /stats"}
-
-WEBSITE_URL = "https://arabian-servers.com"
-CONNECT_ADDRESS = "cs.arabian-servers.com:27015"  # what players type; the bot itself asks SERVER_ADDRESS
-
-DONATE_URL = f"{WEBSITE_URL}/donate?from=discord"  # the page counts where its visitors come from
-# Shown on the /ip and /online cards.
-DONATE_LINK = f"Any amount helps keep it online, even €1.\n[arabian-servers.com/donate]({DONATE_URL})"
+# Names (comma-separated) of clients that are always connected and aren't players, such as a match recorder or an
+# advert bot. They are left out of player counts and /online.
+SPECTATOR_BOT_NAMES = {name.strip() for name in os.getenv("SPECTATOR_NAMES", "").split(",") if name.strip()}
 
 # --- MySQL rank databases ------------------------------------------------- #
 # Two schemas live on the same MySQL server, sharing host/credentials:
@@ -66,7 +99,7 @@ DB_CONFIG = DB_CONFIG_LIVE
 
 # --- Discord activity leveling -------------------------------------------- #
 # A standalone XP/level system driven by Discord activity (text + voice). It is
-# completely separate from the in-game CS 1.6 rank/XP. The bot's leveling tables
+# completely separate from the in-game rank/XP. The bot's leveling tables
 # (discord_xp, level_roles) live in their own schema by default so bot state is
 # never mixed into the game ranking data; point it elsewhere with DB_NAME_BOT.
 # DB_BOT_HOST / DB_BOT_PORT / DB_BOT_USER / DB_BOT_PASSWORD put that schema on a
@@ -76,7 +109,7 @@ DB_CONFIG_BOT = {
     "port": int(os.getenv("DB_BOT_PORT") or _DB_BASE["port"]),
     "user": os.getenv("DB_BOT_USER") or _DB_BASE["user"],
     "password": os.getenv("DB_BOT_PASSWORD") or _DB_BASE["password"],
-    "db": os.getenv("DB_NAME_BOT", "arabianbot"),
+    "db": _text_env("DB_NAME_BOT", "sietch"),
 }
 
 # Roles for Discord activity levels (/levelrole). Off: members get the in-game
@@ -135,7 +168,7 @@ DASHBOARD_CHANNEL_ID = _int_env("DASHBOARD_CHANNEL_ID")
 # The season scoreboard's own channel, and the season name in its title.
 LEADERBOARD_CHANNEL_ID = _int_env("LEADERBOARD_CHANNEL_ID")
 SEASON_NAME = os.getenv("SEASON_NAME", "").strip() or "This season"
-LEADERBOARD_LINK = "https://arabian-servers.com/cmsranks/seasonal/top15.php"
+LEADERBOARD_URL = _text_env("LEADERBOARD_URL")  # the full leaderboard; blank leaves the button out
 ACTIVITY_ALERT_CHANNEL_ID = _int_env("ACTIVITY_ALERT_CHANNEL_ID")
 ACTIVITY_ALERT_ROLE_ID = _int_env("ACTIVITY_ALERT_ROLE_ID")
 SERVER_POLL_SECONDS = _int_env("SERVER_POLL_SECONDS", 30)
@@ -196,15 +229,15 @@ CLIPS_POST_GAP_MINUTES = _int_env("CLIPS_POST_GAP_MINUTES", 240)
 CLIPS_POST_HOURS = os.getenv("CLIPS_POST_HOURS", "18-22").strip()   # the evening, when the audience is online
 CLIPS_CHECK_MINUTES = _int_env("CLIPS_CHECK_MINUTES", 10)
 # Post text: {hook} is the first line, made from the clip's best moment ("1v4 clutch on Dust2 - CS 1.6"); {question}
-# invites comments; {hashtags} gets one more for the kind of moment (#clutch, #ace, #knife, #awp, #multikill).
+# invites comments; {community} is COMMUNITY_NAME; {hashtags} gets one more for the kind of moment (#clutch, #ace, #knife, #awp, #multikill).
 # Emojis left out for now. "\n" in .env stands for a new line.
 CLIPS_CAPTION = os.getenv(
     "CLIPS_CAPTION",
-    "{hook}\n{question}\n\n{player} on Arabian Servers · Dust2 since 2013\nJoin us: connect {server}\n\n{hashtags}",
+    "{hook}\n{question}\n\n{player} on {community}\nJoin us: connect {server}\n\n{hashtags}",
 ).replace("\\n", "\n")   # .env values are read as written, so a typed \n becomes a real line break here
-CLIPS_HASHTAGS = os.getenv("CLIPS_HASHTAGS", "#cs16 #counterstrike #dust2 #كاونتر_سترايك").strip()
+CLIPS_HASHTAGS = os.getenv("CLIPS_HASHTAGS", "#cs16 #counterstrike").strip()
 # Added after CLIPS_HASHTAGS on TikTok only, for tags trending there.
-CLIPS_TIKTOK_HASHTAGS = os.getenv("CLIPS_TIKTOK_HASHTAGS", "#2000ThrowBack").strip()
+CLIPS_TIKTOK_HASHTAGS = os.getenv("CLIPS_TIKTOK_HASHTAGS", "").strip()
 CLIPS_SERVER_ADDRESS = os.getenv("CLIPS_SERVER_ADDRESS", "").strip() or f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}"
 
 # Platform credentials. Meta: a never-expiring system-user token with the Page and Instagram account assigned.
