@@ -18,6 +18,11 @@ from utils.summary import SummaryError, ask_gemini, ban_ids, build_facts, put_na
 logger = logging.getLogger(__name__)
 
 
+def marks(values):
+    """One %s per value: a list cannot be a query value itself."""
+    return ", ".join(["%s"] * len(values))
+
+
 class PickPlayer(discord.ui.Select):
     """Shown when several players fit the name."""
 
@@ -101,17 +106,18 @@ class Summary(commands.Cog):
             return None
         try:
             return await self.bot.db_players.fetch_all(
-                f"SELECT ban_reason, ban_created FROM `{DB_NAME_BANS}`.amx_bans WHERE player_id IN %s "
-                "ORDER BY ban_created DESC", (ids,))
+                f"SELECT ban_reason, ban_created FROM `{DB_NAME_BANS}`.amx_bans WHERE player_id IN ({marks(ids)}) "
+                "ORDER BY ban_created DESC", tuple(ids))
         except Exception as e:
             logger.warning("/summarize: bans not read (%s)", type(e).__name__)
             return None
 
     async def reports(self, key, ids):
+        ids = ids or [key]
         try:
             row = await self.bot.db_players.fetch_one(
-                "SELECT COUNT(*) AS n FROM call_reports WHERE status <> 'false' AND (target_key = %s OR target_auth IN %s)",
-                (key, ids or [key]))
+                "SELECT COUNT(*) AS n FROM call_reports WHERE status <> 'false' "
+                f"AND (target_key = %s OR target_auth IN ({marks(ids)}))", (key, *ids))
             return row["n"]
         except Exception as e:
             logger.warning("/summarize: reports not read (%s)", type(e).__name__)
